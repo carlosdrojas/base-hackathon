@@ -37,7 +37,6 @@ export interface EngineOptions {
 
   seed: FleetSeed;
   clock?: () => Date;
-
 }
 
 const PENDING = new Set<PlannedStep["state"]>(["planned", "awaiting_approval", "approved"]);
@@ -124,23 +123,39 @@ export class DefaultResponseEngine implements ResponseEngine {
       }
       const g = gate(step, this.ctx(c), step.approvals, actor);
       if (g.kind === "deny") {
-        this.store.event(c, "gate_denied", actor, `Gate denied ${actor.name} approving ${step.action}: ${g.reason}`, {
-          step_id: step.step_id,
-          action: step.action,
-          reason: g.reason,
-        });
+        this.store.event(
+          c,
+          "gate_denied",
+          actor,
+          `Gate denied ${actor.name} approving ${step.action}: ${g.reason}`,
+          {
+            step_id: step.step_id,
+            action: step.action,
+            reason: g.reason,
+          },
+        );
         return g;
       }
       step.approvals.push({ user: actor, ts: this.store.now(), simulated });
-      this.store.event(c, "approved", actor, `${actor.name} (${actor.role}) approved ${step.action}`, { step_id: step.step_id, simulated, action: step.action });
+      this.store.event(c, "approved", actor, `${actor.name} (${actor.role}) approved ${step.action}`, {
+        step_id: step.step_id,
+        simulated,
+        action: step.action,
+      });
       if (g.kind === "allow") {
         step.state = "approved";
         await this.advance(c, true);
       } else {
-        this.store.event(c, "approval_requested", "system", `${step.action} still needs: ${g.missing.join(" + ")}`, {
-          step_id: step.step_id,
-          missing: g.missing,
-        });
+        this.store.event(
+          c,
+          "approval_requested",
+          "system",
+          `${step.action} still needs: ${g.missing.join(" + ")}`,
+          {
+            step_id: step.step_id,
+            missing: g.missing,
+          },
+        );
       }
       await this.checkBugReports();
       return g;
@@ -155,9 +170,13 @@ export class DefaultResponseEngine implements ResponseEngine {
       }
       const c = this.store.getCase(caseId);
       const step = this.findStep(c, stepId);
-      if (step.state !== "awaiting_approval" || c.hold || !reason.trim()) throw new EngineError("Choose an active step and give a reason.");
-      c.hold = {actor, reason, step: stepId};
-      this.store.event(c, "rejected", actor, `${actor.name} rejected ${step.action}: ${reason}`, { step_id: step.step_id, reason });
+      if (step.state !== "awaiting_approval" || c.hold || !reason.trim())
+        throw new EngineError("Choose an active step and give a reason.");
+      c.hold = { actor, reason, step: stepId };
+      this.store.event(c, "rejected", actor, `${actor.name} rejected ${step.action}: ${reason}`, {
+        step_id: step.step_id,
+        reason,
+      });
     });
   }
 
@@ -166,7 +185,7 @@ export class DefaultResponseEngine implements ResponseEngine {
       const c = this.store.getCase(caseId);
       const actor = this.resolveUser(user);
       if (!c.hold || actor.role !== "engineer") throw new EngineError("Only engineering can resume a held case.");
-      this.store.event(c, "resumed", actor, `${actor.name} resumed the case.`, {step_id: c.hold.step});
+      this.store.event(c, "resumed", actor, `${actor.name} resumed the case.`, { step_id: c.hold.step });
       delete c.hold;
       await this.advance(c, true);
     });
@@ -175,15 +194,29 @@ export class DefaultResponseEngine implements ResponseEngine {
   // The same policy check powers the lock explanations without creating fake attempts.
   check(c: RcaCase, action: "reboot" | "hq_recovery" | "ota_to_allowlisted", user?: User): GateResult {
     const entry = CATALOG[action];
-    return gate({action, level: entry.level, requires: entry.requires, step_id: "", state: "planned",
-      params: {target_fw: this.seed.fw_allowlist[0]}, expected_effect: "", rationale: "", approvals: []},
-      this.ctx(c), [], user);
+    return gate(
+      {
+        action,
+        level: entry.level,
+        requires: entry.requires,
+        step_id: "",
+        state: "planned",
+        params: { target_fw: this.seed.fw_allowlist[0] },
+        expected_effect: "",
+        rationale: "",
+        approvals: [],
+      },
+      this.ctx(c),
+      [],
+      user,
+    );
   }
 
   completeVisit(visitId: string, user: User, outcome: VisitOutcome): Promise<void> {
     return this.exclusive(async () => {
       const actor = this.resolveUser(user);
-      if (actor.role !== "technician") throw new EngineError("Only a technician can complete or mark a visit incomplete.");
+      if (actor.role !== "technician")
+        throw new EngineError("Only a technician can complete or mark a visit incomplete.");
       const visit = this.store.getVisit(visitId);
       if (visit.state !== "scheduled") throw new EngineError(`visit ${visitId} is already ${visit.state}`);
       if (outcome.completed && visit.photos_required && !outcome.photos_attached) {
@@ -195,11 +228,18 @@ export class DefaultResponseEngine implements ResponseEngine {
       const c = this.store.getCase(visit.case_id);
       const step = c.gameplan?.steps.find((s) => s.state === "running" && s.params.visit_id === visitId);
       if (!step) throw new EngineError(`no running step for visit ${visitId}`);
-      if (outcome.finding && (!findings.includes(outcome.finding) || !outcome.completed || outcome.fixed ||
-          !outcome.notes?.trim() || visit.kind !== "tech_visit")) throw new EngineError("Describe what you found.");
+      if (
+        outcome.finding &&
+        (!findings.includes(outcome.finding) ||
+          !outcome.completed ||
+          outcome.fixed ||
+          !outcome.notes?.trim() ||
+          visit.kind !== "tech_visit")
+      )
+        throw new EngineError("Describe what you found.");
       if (visit.kind === "hq_recovery" && gate(step, this.ctx(c), step.approvals).kind !== "allow")
         throw new EngineError("This return is not approved.");
-      visit.outcome = {...outcome};
+      visit.outcome = { ...outcome };
 
       if (!outcome.completed) {
         visit.state = "incomplete";
@@ -207,15 +247,27 @@ export class DefaultResponseEngine implements ResponseEngine {
         const result = this.gateway.techVisit(c.vin, outcome);
         step.result = result;
         step.state = "failed";
-        const bounces = this.store.data.visits.filter((v) => v.case_id === c.case_id && v.state === "incomplete").length;
-        this.store.event(c, "visit_incomplete", actor, `${actor.name} marked ${visit.visit_id} incomplete: ${outcome.incomplete_reason}`, {
-          visit_id: visit.visit_id,
-          reason: outcome.incomplete_reason,
-          notes: outcome.notes,
-          bounces,
-        });
+        const bounces = this.store.data.visits.filter(
+          (v) => v.case_id === c.case_id && v.state === "incomplete",
+        ).length;
+        this.store.event(
+          c,
+          "visit_incomplete",
+          actor,
+          `${actor.name} marked ${visit.visit_id} incomplete: ${outcome.incomplete_reason}`,
+          {
+            visit_id: visit.visit_id,
+            reason: outcome.incomplete_reason,
+            notes: outcome.notes,
+            bounces,
+          },
+        );
         // A bounce: queue the same kind of visit again (needs approval again).
-        this.insertAfter(c, step, this.copyStep(c, step, `Re-schedule after incomplete visit (${outcome.incomplete_reason}).`));
+        this.insertAfter(
+          c,
+          step,
+          this.copyStep(c, step, `Re-schedule after incomplete visit (${outcome.incomplete_reason}).`),
+        );
         await this.advance(c, true);
         return;
       }
@@ -226,37 +278,53 @@ export class DefaultResponseEngine implements ResponseEngine {
         const unit = this.gateway.getUnitState(c.vin);
         const truth = unit.fault;
         result = this.gateway.apply(c.vin, "hq_recovery");
-        const justified = unit.answer_key ? !unit.answer_key.do_not_return_hardware : truth === "true_hardware_defect" || truth === "thermal_or_safety_event";
+        const justified = unit.answer_key
+          ? !unit.answer_key.keep
+          : truth === "true_hardware_defect" || truth === "thermal_or_safety_event";
         if (justified) c.outcome = "pulled_justified";
         else this.store.data.unnecessary_pulls++;
       } else {
         result = this.gateway.techVisit(c.vin, outcome);
       }
       step.result = result;
-      this.store.event(c, "visit_completed", actor, `${actor.name} completed ${visit.visit_id}: ${result.detail}`, {
-        visit_id: visit.visit_id,
-        outcome: result.outcome,
-        simulated: outcome.simulated,
-        photos_attached: outcome.photos_attached,
-        notes: outcome.notes,
-      });
+      this.store.event(
+        c,
+        "visit_completed",
+        actor,
+        `${actor.name} completed ${visit.visit_id}: ${result.detail}`,
+        {
+          visit_id: visit.visit_id,
+          outcome: result.outcome,
+          simulated: outcome.simulated,
+          photos_attached: outcome.photos_attached,
+          notes: outcome.notes,
+        },
+      );
       const verdict = verify(this.gateway, result);
       this.handleVerdict(c, step, result, verdict, actor);
       if (visit.kind === "tech_visit" && (verdict === "made_safe" || verdict === "fail")) {
         // Only an explicit confirmation or an actual simulated inspection can
         // unlock recovery. A failed repair is not confirmation.
-        if (outcome.fixed || (outcome.finding && outcome.finding !== "hardware")) {
-          c.followUp = outcome.finding === "hardware" ? "recheck" : outcome.finding ?? "recheck";
+        const confirmed =
+          outcome.finding === "hardware" || (!outcome.finding && !outcome.fixed && result.hardwareConfirmed);
+        if (!confirmed) {
+          c.followUp = outcome.finding && outcome.finding !== "hardware" ? outcome.finding : "recheck";
           this.insertAfter(c, step, this.copyStep(c, step, "Inspect the unresolved fault with engineering."));
         } else {
           visit.outcome.finding = "hardware";
           delete c.followUp;
-          if (!c.gameplan!.steps.some(s => s.action === "hq_recovery" && PENDING.has(s.state))) {
+          if (!c.gameplan!.steps.some((s) => s.action === "hq_recovery" && PENDING.has(s.state))) {
             const entry = CATALOG.hq_recovery;
             this.insertAfter(c, step, {
-              step_id: this.store.newStepId(c.case_id), action: "hq_recovery", state: "planned",
-              level: entry.level, requires: entry.requires, approvals: [], params: {},
-              rationale: "Hardware failure reported on site.", expected_effect: "Replace the unit.",
+              step_id: this.store.newStepId(c.case_id),
+              action: "hq_recovery",
+              state: "planned",
+              level: entry.level,
+              requires: entry.requires,
+              approvals: [],
+              params: {},
+              rationale: "Hardware failure reported on site.",
+              expected_effect: "Replace the unit.",
             });
           }
         }
@@ -271,9 +339,8 @@ export class DefaultResponseEngine implements ResponseEngine {
       const actor = this.resolveUser(user);
       if (actor.role !== "engineer") throw new EngineError("Only an engineer can close a case.");
       const c = this.store.getCase(caseId);
-      const safeOrReplaced = !this.gateway.getStatus(c.vin).faulted;
-      const ok = c.status === "Engineer review" || (c.status === "Escalated L0" && safeOrReplaced);
-      if (!ok) throw new EngineError(`Case is ${c.status}; it can be closed from Engineer review, or from Escalated L0 once made safe.`);
+      const ok = !c.hold && c.status === "Engineer review" && !this.gateway.getStatus(c.vin).faulted;
+      if (!ok) throw new EngineError(`Case is ${c.status}; close only after verification and engineer review.`);
       for (const s of c.gameplan?.steps ?? []) if (PENDING.has(s.state)) s.state = "skipped";
       this.store.event(c, "closed", actor, `${actor.name} closed the case: ${note}`, { note });
       this.store.setStatus(c, "Closed", actor);
@@ -306,16 +373,28 @@ export class DefaultResponseEngine implements ResponseEngine {
       timeline: [],
     };
     this.store.data.cases.push(c);
-    this.store.event(c, "case_opened", "system", `Case opened: ${vin} reports ${status.active_fault_codes.join(", ")}`, {
-      fault_codes: status.active_fault_codes,
-    });
+    this.store.event(
+      c,
+      "case_opened",
+      "system",
+      `Case opened: ${vin} reports ${status.active_fault_codes.join(", ")}`,
+      {
+        fault_codes: status.active_fault_codes,
+      },
+    );
 
     c.hypothesis = await this.hypotheses.diagnose(c.case_id, status);
-    this.store.event(c, "hypothesis", "agent", `Hypothesis: ${c.hypothesis.root_cause} (${c.hypothesis.confidence.toFixed(2)}, ${c.hypothesis.source})`, {
-      root_cause: c.hypothesis.root_cause,
-      confidence: c.hypothesis.confidence,
-      evidence: c.hypothesis.evidence,
-    });
+    this.store.event(
+      c,
+      "hypothesis",
+      "agent",
+      `Hypothesis: ${c.hypothesis.root_cause} (${c.hypothesis.confidence.toFixed(2)}, ${c.hypothesis.source})`,
+      {
+        root_cause: c.hypothesis.root_cause,
+        confidence: c.hypothesis.confidence,
+        evidence: c.hypothesis.evidence,
+      },
+    );
 
     const result = await this.planner.plan(this.plannerInput(c, false));
     c.gameplan = result.gameplan;
@@ -328,12 +407,18 @@ export class DefaultResponseEngine implements ResponseEngine {
 
   private logPlan(c: RcaCase, r: PlanResult, replan: boolean): void {
     const g = r.gameplan;
-    this.store.event(c, "gameplan", "agent", `${replan ? "Re-plan" : "Plan"} (${g.source}, ${g.level}): ${g.steps.map((s) => s.action).join(" → ")}`, {
-      source: g.source,
-      level: g.level,
-      summary: g.summary,
-      steps: g.steps.map((s) => s.step_id),
-    });
+    this.store.event(
+      c,
+      "gameplan",
+      "agent",
+      `${replan ? "Re-plan" : "Plan"} (${g.source}, ${g.level}): ${g.steps.map((s) => s.action).join(" → ")}`,
+      {
+        source: g.source,
+        level: g.level,
+        summary: g.summary,
+        steps: g.steps.map((s) => s.step_id),
+      },
+    );
     for (const d of r.denials) {
       this.store.event(c, "gate_denied", "system", `Gate denied ${d.step.action}: ${d.reason}`, {
         step_id: d.step.step_id,
@@ -389,11 +474,17 @@ export class DefaultResponseEngine implements ResponseEngine {
       if (g.kind === "needs_approval") {
         if (step.state !== "awaiting_approval") {
           step.state = "awaiting_approval";
-          this.store.event(c, "approval_requested", "system", `${step.action} (${step.level}) needs approval: ${g.missing.join(g.requires === "ops_and_engineer" ? " + " : " or ")}`, {
-            step_id: step.step_id,
-            requires: g.requires,
-            missing: g.missing,
-          });
+          this.store.event(
+            c,
+            "approval_requested",
+            "system",
+            `${step.action} (${step.level}) needs approval: ${g.missing.join(g.requires === "ops_and_engineer" ? " + " : " or ")}`,
+            {
+              step_id: step.step_id,
+              requires: g.requires,
+              missing: g.missing,
+            },
+          );
         }
         this.softStatus(c, "Action pending");
         return;
@@ -405,7 +496,9 @@ export class DefaultResponseEngine implements ResponseEngine {
 
   private runStep(c: RcaCase, step: PlannedStep): void {
     if (step.action === "dispatch_tech" || step.action === "hq_recovery") {
-      const remoteFailed = c.gameplan!.steps.some((s) => s.state === "failed" && s.result?.action !== "tech_visit");
+      const remoteFailed = c.gameplan!.steps.some(
+        (s) => s.state === "failed" && s.result?.action !== "tech_visit",
+      );
       const visit = scheduleVisit({
         rcaCase: c,
         kind: step.action === "hq_recovery" ? "hq_recovery" : "tech_visit",
@@ -419,38 +512,63 @@ export class DefaultResponseEngine implements ResponseEngine {
       c.visits.push(visit.visit_id);
       step.params = { ...step.params, visit_id: visit.visit_id };
       step.state = "running";
-      this.store.event(c, "visit_scheduled", "agent", `${visit.kind === "hq_recovery" ? "HQ recovery" : "Tech visit"} ${visit.visit_id} → ${visit.assignee.name}, ${visit.slot_start}${visit.photos_required ? " (photos required)" : ""}`, {
-        visit_id: visit.visit_id,
-        assignee: visit.assignee.id,
-        slot_start: visit.slot_start,
-        photos_required: visit.photos_required,
-      });
+      this.store.event(
+        c,
+        "visit_scheduled",
+        "agent",
+        `${visit.kind === "hq_recovery" ? "HQ recovery" : "Tech visit"} ${visit.visit_id} → ${visit.assignee.name}, ${visit.slot_start}${visit.photos_required ? " (photos required)" : ""}`,
+        {
+          visit_id: visit.visit_id,
+          assignee: visit.assignee.id,
+          slot_start: visit.slot_start,
+          photos_required: visit.photos_required,
+        },
+      );
       this.softStatus(c, "Field visit");
       return;
     }
     if (!isDeviceStep(step)) {
       // engineer_bug_report: documentation only; reports are written by checkBugReports().
       step.state = "done";
-      this.store.event(c, "action_run", "agent", `${step.action}: noted for the bug-report pass`, { step_id: step.step_id });
+      this.store.event(c, "action_run", "agent", `${step.action}: noted for the bug-report pass`, {
+        step_id: step.step_id,
+      });
       return;
     }
     step.state = "running";
     this.softStatus(c, "In progress");
     const result = runDeviceStep(this.gateway, c.vin, step);
     step.result = result;
-    this.store.event(c, "action_run", "agent", `${step.action}${step.params.target_fw ? ` → ${step.params.target_fw}` : ""}: ${result.detail}`, {
-      step_id: step.step_id,
-      outcome: result.outcome,
-      ...(step.action === "monitor" ? { note: "Monitor window evaluated immediately (demo time-compression)" } : {}),
-    });
+    this.store.event(
+      c,
+      "action_run",
+      "agent",
+      `${step.action}${step.params.target_fw ? ` → ${step.params.target_fw}` : ""}: ${result.detail}`,
+      {
+        step_id: step.step_id,
+        outcome: result.outcome,
+        ...(step.action === "monitor"
+          ? { note: "Monitor window evaluated immediately (demo time-compression)" }
+          : {}),
+      },
+    );
     this.handleVerdict(c, step, result, verify(this.gateway, result), "agent");
   }
 
-  private handleVerdict(c: RcaCase, step: PlannedStep, result: ActionResult, v: Verdict, actor: CaseEvent["actor"]): void {
+  private handleVerdict(
+    c: RcaCase,
+    step: PlannedStep,
+    result: ActionResult,
+    v: Verdict,
+    actor: CaseEvent["actor"],
+  ): void {
     const onSite = result.action === "tech_visit";
     const resolve = (outcome: NonNullable<RcaCase["outcome"]>, summary: string) => {
       step.state = "done";
-      this.store.event(c, "verify_pass", "system", summary, { step_id: step.step_id, fault_codes: result.status_after.active_fault_codes });
+      this.store.event(c, "verify_pass", "system", summary, {
+        step_id: step.step_id,
+        fault_codes: result.status_after.active_fault_codes,
+      });
       for (const s of c.gameplan!.steps) if (PENDING.has(s.state)) s.state = "skipped";
       c.outcome = outcome;
       this.store.setStatus(c, "Engineer review", actor);
@@ -460,7 +578,8 @@ export class DefaultResponseEngine implements ResponseEngine {
         step.state = "done";
         return;
       case "pass":
-        if (step.action === "monitor") resolve("avoided_false_pull", "Verified: no recurrence while monitoring; no truck needed.");
+        if (step.action === "monitor")
+          resolve("avoided_false_pull", "Verified: no recurrence while monitoring; no truck needed.");
         else if (onSite) resolve("fixed_on_site", "Verified: device reports no fault after the visit.");
         else resolve("fixed_remote", `Verified: device reports no fault after ${step.action}. No truck rolled.`);
         return;
@@ -469,26 +588,38 @@ export class DefaultResponseEngine implements ResponseEngine {
         return;
       case "replaced":
         step.state = "done";
-        this.store.event(c, "verify_pass", "system", `Unit replaced at HQ; replacement reports no fault.`, { step_id: step.step_id });
+        this.store.event(c, "verify_pass", "system", `Unit replaced at HQ; replacement reports no fault.`, {
+          step_id: step.step_id,
+        });
         for (const s of c.gameplan!.steps) if (PENDING.has(s.state)) s.state = "skipped";
         this.store.setStatus(c, "Engineer review", actor);
         return;
       case "made_safe":
         step.state = "done";
         c.outcome = "l0_made_safe";
-        this.store.event(c, "verify_fail", "system", "Unit made safe on site. Fault remains.", { step_id: step.step_id });
+        this.store.event(c, "verify_fail", "system", "Unit made safe on site. Fault remains.", {
+          step_id: step.step_id,
+        });
         return;
       case "interlock":
         step.state = "failed";
-        this.store.event(c, "verify_fail", "system", `${step.action} refused by the device's safety interlock.`, { step_id: step.step_id });
+        this.store.event(c, "verify_fail", "system", `${step.action} refused by the device's safety interlock.`, {
+          step_id: step.step_id,
+        });
         this.escalateL0(c, "Device refused remote actuation (safety interlock).");
         return;
       case "fail":
         step.state = "failed";
-        this.store.event(c, "verify_fail", "system", `Still faulted after ${onSite ? "the visit" : step.action}: ${result.status_after.active_fault_codes.join(", ")}`, {
-          step_id: step.step_id,
-          fault_codes: result.status_after.active_fault_codes,
-        });
+        this.store.event(
+          c,
+          "verify_fail",
+          "system",
+          `Still faulted after ${onSite ? "the visit" : step.action}: ${result.status_after.active_fault_codes.join(", ")}`,
+          {
+            step_id: step.step_id,
+            fault_codes: result.status_after.active_fault_codes,
+          },
+        );
         return;
     }
   }
@@ -507,17 +638,25 @@ export class DefaultResponseEngine implements ResponseEngine {
     plan.steps.push(...fresh);
     plan.level = c.status === "Escalated L0" ? "L0" : result.gameplan.level;
     plan.summary = `${plan.summary} | Re-plan: ${result.gameplan.summary}`;
-    this.store.event(c, "escalated", "agent", `Plan exhausted; escalating: ${fresh.map((s) => s.action).join(" → ")}`, { replan: true });
+    this.store.event(
+      c,
+      "escalated",
+      "agent",
+      `Plan exhausted; escalating: ${fresh.map((s) => s.action).join(" → ")}`,
+      { replan: true },
+    );
     this.logPlan(c, result, true);
     return true;
   }
 
   private async checkBugReports(): Promise<void> {
     for (const g of findBugGroups(this.store.data.cases, this.store.data.bug_reports)) {
-      const report = await templateReport(g, this.seed.fw_allowlist, this.store.newBugId(), this.store.now());
+      const report = templateReport(g, this.seed.fw_allowlist, this.store.newBugId(), this.store.now());
       this.store.data.bug_reports.push(report);
       for (const c of g.cases) {
-        this.store.event(c, "bug_report_linked", "agent", `Linked to ${report.report_id}: ${report.title}`, { report_id: report.report_id });
+        this.store.event(c, "bug_report_linked", "agent", `Linked to ${report.report_id}: ${report.title}`, {
+          report_id: report.report_id,
+        });
       }
     }
   }
@@ -534,7 +673,6 @@ export class DefaultResponseEngine implements ResponseEngine {
       allowlist: this.seed.fw_allowlist,
       history: steps,
       onSiteConfirmed: this.onSiteConfirmed(c),
-      visitCompleted: this.store.data.visits.some((v) => v.case_id === c.case_id && v.kind === "tech_visit" && v.state === "completed"),
       replan,
       newStepId: () => this.store.newStepId(c.case_id),
       now: this.store.now(),
@@ -543,8 +681,16 @@ export class DefaultResponseEngine implements ResponseEngine {
 
   private onSiteConfirmed(c: RcaCase): boolean {
     return (c.gameplan?.steps ?? []).some(
-      (s) => s.result?.action === "tech_visit" && (s.result.outcome === "no_change" || s.result.outcome === "made_safe") &&
-        this.store.data.visits.some((v) => v.visit_id === s.params.visit_id && v.state === "completed" && v.kind === "tech_visit" && v.outcome?.finding === "hardware"),
+      (s) =>
+        s.result?.action === "tech_visit" &&
+        (s.result.outcome === "no_change" || s.result.outcome === "made_safe") &&
+        this.store.data.visits.some(
+          (v) =>
+            v.visit_id === s.params.visit_id &&
+            v.state === "completed" &&
+            v.kind === "tech_visit" &&
+            v.outcome?.finding === "hardware",
+        ),
     );
   }
 
@@ -565,7 +711,15 @@ export class DefaultResponseEngine implements ResponseEngine {
 
   private copyStep(c: RcaCase, s: PlannedStep, rationale: string): PlannedStep {
     const { visit_id: _drop, ...params } = s.params;
-    return { ...s, step_id: this.store.newStepId(c.case_id), params, rationale, state: "planned", approvals: [], result: undefined };
+    return {
+      ...s,
+      step_id: this.store.newStepId(c.case_id),
+      params,
+      rationale,
+      state: "planned",
+      approvals: [],
+      result: undefined,
+    };
   }
 
   private insertAfter(c: RcaCase, after: PlannedStep, s: PlannedStep): void {

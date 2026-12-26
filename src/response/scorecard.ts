@@ -23,11 +23,11 @@ export function computeScorecard(
     const pulled = (c.gameplan?.steps ?? []).some((s) => s.action === "hq_recovery" && s.state === "done");
     const truck = visits.some((v) => v.case_id === c.case_id && v.kind === "tech_visit" && v.state === "completed");
     const base = {
-      recommended_action: key.recommended_action, expect: key.expect, dnr: key.do_not_return_hardware,
-      wrong_pull: pulled && key.do_not_return_hardware, extra_truck: false, missed_pull: false,
+      expect: key.expect, dnr: key.keep,
+      wrong_pull: pulled && key.keep, extra_truck: false, missed_pull: false,
     };
 
-    if (pulled && key.do_not_return_hardware) card.wrong_pulls++;
+    if (pulled && key.keep) card.wrong_pulls++;
     if (!RESOLVED.has(c.status) && !pulled) {
       card.pending++;
       continue;
@@ -52,7 +52,7 @@ export function computeScorecard(
       verdict = "match";
       note = key.expect === "no_truck" ? "resolved with no truck roll" : "fixed on site, hardware kept";
     }
-    if (key.do_not_return_hardware) {
+    if (key.keep) {
       card.dnr_resolved++;
       if (!pulled) card.dnr_kept++;
     }

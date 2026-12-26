@@ -13,7 +13,6 @@ export const FAULT_CODES: Record<PlantableFault, string> = {
   no_fault_found: "INV-F050 TRANSIENT",
 };
 
-export const PLANTABLE_FAULTS = Object.keys(FAULT_CODES) as PlantableFault[];
 
 export function faultCodes(fault: PlantableFault | null): string[] {
   return fault ? [FAULT_CODES[fault]] : [];

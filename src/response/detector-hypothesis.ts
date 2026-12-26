@@ -15,14 +15,22 @@ function packetHighlights(row: Row): string | null {
   const parts: string[] = [];
   const hs = num("t_heatsink_c");
   const amb = num("t_ambient_c");
-  if (hs !== null) parts.push(`heatsink ${hs.toFixed(0)}°C${amb !== null ? ` (ambient ${amb.toFixed(0)}°C)` : ""}`);
-  const r0 = num("fan_rpm_0"), r1 = num("fan_rpm_1");
+  if (hs !== null)
+    parts.push(`heatsink ${hs.toFixed(0)}°C${amb !== null ? ` (ambient ${amb.toFixed(0)}°C)` : ""}`);
+  const r0 = num("fan_rpm_0"),
+    r1 = num("fan_rpm_1");
   if (r0 !== null && r1 !== null) {
-    const c0 = num("fan_current_0_a"), c1 = num("fan_current_1_a");
-    parts.push(`fan rpm ${r0.toFixed(0)}/${r1.toFixed(0)}${c0 !== null && c1 !== null ? `, current ${c0.toFixed(2)}/${c1.toFixed(2)} A` : ""}`);
+    const c0 = num("fan_current_0_a"),
+      c1 = num("fan_current_1_a");
+    parts.push(
+      `fan rpm ${r0.toFixed(0)}/${r1.toFixed(0)}${c0 !== null && c1 !== null ? `, current ${c0.toFixed(2)}/${c1.toFixed(2)} A` : ""}`,
+    );
   }
-  const a = num("t_igbt_a_c"), b = num("t_igbt_b_c"), c = num("t_igbt_c_c");
-  if (a !== null && b !== null && c !== null) parts.push(`IGBT A/B/C ${a.toFixed(0)}/${b.toFixed(0)}/${c.toFixed(0)}°C`);
+  const a = num("t_igbt_a_c"),
+    b = num("t_igbt_b_c"),
+    c = num("t_igbt_c_c");
+  if (a !== null && b !== null && c !== null)
+    parts.push(`IGBT A/B/C ${a.toFixed(0)}/${b.toFixed(0)}/${c.toFixed(0)}°C`);
   const spread = num("t_cell_spread_c");
   if (spread !== null) parts.push(`cell spread ${spread.toFixed(1)}°C`);
   const derate = num("thermal_derate_pct");
@@ -36,7 +44,10 @@ function eventSummary(events: Row[] | undefined): string | null {
   if (!events?.length) return null;
   const counts = new Map<string, number>();
   for (const e of events) counts.set(`${e.event} ${e.edge}`, (counts.get(`${e.event} ${e.edge}`) ?? 0) + 1);
-  const first = events.map((e) => e.ts_utc).sort()[0]?.slice(11, 16);
+  const first = events
+    .map((e) => e.ts_utc)
+    .sort()[0]
+    ?.slice(11, 16);
   return `Detector events: ${[...counts].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(", ")}${first ? ` (first ${first}Z)` : ""}`;
 }
 
@@ -51,7 +62,8 @@ export class DetectorHypothesisSource implements HypothesisSource {
     const row = this.packets.get(status.vin);
     if (!row) throw new Error("Missing telemetry packet");
 
-    const run = runDetectors(evidenceFromPacketRow(row), this.manifest);
+    const readings = evidenceFromPacketRow(row);
+    const run = runDetectors(readings, this.manifest);
     const d = run.decision;
     const evidence = [
       `Detectors (Task 1): ${d.summary}`,
@@ -62,7 +74,7 @@ export class DetectorHypothesisSource implements HypothesisSource {
     const diagnosis: Hypothesis = {
       case_id: caseId,
       vin: status.vin,
-      signal: hardwareSignal(evidenceFromPacketRow(row)),
+      signal: hardwareSignal(readings),
       root_cause: d.rootCauseClass as RootCause,
       confidence: d.confidence,
       evidence,

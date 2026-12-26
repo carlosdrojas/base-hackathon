@@ -14,7 +14,11 @@ import type {
   RootCauseClass,
 } from "../contracts.js";
 import {
-  FAN_DRIVE_MIN_PCT, FAN_STALL_MAX_RPM, FAN_STALL_MIN_A, MODULE_OUTLIER_C, CELL_SPREAD_C,
+  FAN_DRIVE_MIN_PCT,
+  FAN_STALL_MAX_RPM,
+  FAN_STALL_MIN_A,
+  MODULE_OUTLIER_C,
+  CELL_SPREAD_C,
   CAN_DROPPED_FRAMES_MIN,
   CAN_ERROR_FRAMES_MIN,
   CAN_LINK_FLAPS_MIN,
@@ -40,8 +44,7 @@ import {
 } from "./evidence.js";
 import type { PlaybookId } from "../playbooks.js";
 
-export const DETECTOR_VERSION = "1";
-
+export const DETECTOR_VERSION = "2";
 
 export type { PlaybookId } from "../playbooks.js";
 
@@ -110,8 +113,18 @@ export function hardwareSignal(e: DetectorEvidence) {
   if (e.cellSpread != null && e.cellSpread > CELL_SPREAD_C) return "unevenCells";
   const temps = e.moduleTemps?.filter((t): t is number => t !== null).sort((a, b) => b - a);
   if (temps?.length === 3 && temps[0] - temps[1] >= MODULE_OUTLIER_C) return "hotModule";
-  if (e.fans?.some(f => f.drive != null && f.drive >= FAN_DRIVE_MIN_PCT &&
-      f.rpm != null && f.rpm < FAN_STALL_MAX_RPM && f.amps != null && f.amps >= FAN_STALL_MIN_A)) return "stalledFan";
+  if (
+    e.fans?.some(
+      (f) =>
+        f.drive != null &&
+        f.drive >= FAN_DRIVE_MIN_PCT &&
+        f.rpm != null &&
+        f.rpm < FAN_STALL_MAX_RPM &&
+        f.amps != null &&
+        f.amps >= FAN_STALL_MIN_A,
+    )
+  )
+    return "stalledFan";
 }
 
 export function runDetectors(evidence: DetectorEvidence, manifest: FwManifest): DetectorRun {
@@ -151,18 +164,32 @@ export function runDetectors(evidence: DetectorEvidence, manifest: FwManifest): 
 
   const signal = hardwareSignal(evidence);
   if (signal === "unevenCells" && !safety.finding) {
-    findings.push(finding({
-      detectorId: "l0_safety", rootCauseClass: "thermal_or_safety_event", maxLevel: "L0",
-      actionId: "flag_l0_safety", playbookId: "isolate_no_actuate", photosRequired: false,
-      summary: `Cell temperatures differ by ${evidence.cellSpread} C. Isolate and inspect the pack.`,
-    }));
+    findings.push(
+      finding({
+        detectorId: "l0_safety",
+        rootCauseClass: "thermal_or_safety_event",
+        maxLevel: "L0",
+        actionId: "flag_l0_safety",
+        playbookId: "isolate_no_actuate",
+        photosRequired: false,
+        summary: `Cell temperatures differ by ${evidence.cellSpread} C. Isolate and inspect the pack.`,
+      }),
+    );
   } else if (signal === "hotModule" || signal === "stalledFan") {
-    findings.push(finding({
-      detectorId: "true_hardware", rootCauseClass: "true_hardware_defect", maxLevel: "L4",
-      actionId: "dispatch_technician", playbookId: "hq_recovery_after_field_playbook", photosRequired: true,
-      summary: signal === "hotModule" ? "One power module is much hotter than both peers." :
-        "Fan drawing high current with almost no rotation under drive. Check for a stall.",
-    }));
+    findings.push(
+      finding({
+        detectorId: "true_hardware",
+        rootCauseClass: "true_hardware_defect",
+        maxLevel: "L4",
+        actionId: "dispatch_technician",
+        playbookId: "hq_recovery_after_field_playbook",
+        photosRequired: true,
+        summary:
+          signal === "hotModule"
+            ? "One power module is much hotter than both peers."
+            : "Fan drawing high current with almost no rotation under drive. Check for a stall.",
+      }),
+    );
   }
 
   const link = connectivity(evidence);
@@ -182,14 +209,8 @@ export function hypothesisFromDecision(decision: DetectorDecision, events: Field
   };
 }
 
-function combine(
-  evidence: DetectorEvidence,
-  manifest: FwManifest,
-  findings: DetectorFinding[],
-): DetectorDecision {
-  const ranked = [...findings].sort(
-    (a, b) => precedence(a.rootCauseClass) - precedence(b.rootCauseClass),
-  );
+function combine(evidence: DetectorEvidence, manifest: FwManifest, findings: DetectorFinding[]): DetectorDecision {
+  const ranked = [...findings].sort((a, b) => precedence(a.rootCauseClass) - precedence(b.rootCauseClass));
   const primary = ranked[0];
   if (primary) {
     const smoking = primary.rootCauseClass === "thermal_or_safety_event";
@@ -216,7 +237,8 @@ function combine(
       playbookId: "monitor_7_days",
       photosRequired: false,
       confidence: 0.9,
-      summary: "Rails present, CAN within limits, firmware on the signed manifest, no repeating fault code. Keep the unit in the field.",
+      summary:
+        "Rails present, CAN within limits, firmware on the signed manifest, no repeating fault code. Keep the unit in the field.",
     });
   }
 
@@ -257,7 +279,9 @@ function combine(
   });
 }
 
-function residual(partial: Omit<DetectorDecision, "smokingInverterRule" | "blockedActionIds" | "differentials">): DetectorDecision {
+function residual(
+  partial: Omit<DetectorDecision, "smokingInverterRule" | "blockedActionIds" | "differentials">,
+): DetectorDecision {
   const smoking = partial.rootCauseClass === "thermal_or_safety_event";
   return {
     ...partial,
@@ -323,15 +347,7 @@ function faultFlag(evidence: DetectorEvidence): { events: FieldEvent[] } {
 function faultPrints(evidence: DetectorEvidence): { events: FieldEvent[] } {
   return {
     events: evidence.activeFaultCodes.map((code) =>
-      event(
-        evidence,
-        "fw_fault_print",
-        "fw.fault_code",
-        "warn",
-        `Fault code ${code}.`,
-        { code },
-        code,
-      ),
+      event(evidence, "fw_fault_print", "fw.fault_code", "warn", `Fault code ${code}.`, { code }, code),
     ),
   };
 }
@@ -390,10 +406,17 @@ function fwWatchdog(evidence: DetectorEvidence): { events: FieldEvent[]; finding
   }
   if (boot.reason === "panic" || boot.panicCount > 0) {
     events.push(
-      event(evidence, "fw_watchdog", "fw.panic", "fault", `Panic count ${boot.panicCount} at ${evidence.observedAt}.`, {
-        panic_count: boot.panicCount,
-        boot_reason: boot.reason,
-      }),
+      event(
+        evidence,
+        "fw_watchdog",
+        "fw.panic",
+        "fault",
+        `Panic count ${boot.panicCount} at ${evidence.observedAt}.`,
+        {
+          panic_count: boot.panicCount,
+          boot_reason: boot.reason,
+        },
+      ),
     );
   }
   if (boot.reason === "WDT" || boot.reason === "panic") {
@@ -426,9 +449,16 @@ function canLink(evidence: DetectorEvidence): { events: FieldEvent[]; finding: D
   const events: FieldEvent[] = [];
   if (can.busOffCount > 0) {
     events.push(
-      event(evidence, "can_link", "can.bus_off", "fault", `Bus-off count ${can.busOffCount} at ${evidence.observedAt}.`, {
-        bus_off_count: can.busOffCount,
-      }),
+      event(
+        evidence,
+        "can_link",
+        "can.bus_off",
+        "fault",
+        `Bus-off count ${can.busOffCount} at ${evidence.observedAt}.`,
+        {
+          bus_off_count: can.busOffCount,
+        },
+      ),
     );
   }
   if (can.missingNodes.length > 0) {
@@ -645,7 +675,10 @@ function canIsUnreliable(can: CanEvidence): boolean {
 
 function gridOutside(grid: GridEvidence): boolean {
   if (grid.voltageOutsideWindow === true || grid.freqOutsideWindow === true) return true;
-  if (typeof grid.voltageV === "number" && (grid.voltageV < GRID_VOLTAGE_MIN_V || grid.voltageV > GRID_VOLTAGE_MAX_V)) {
+  if (
+    typeof grid.voltageV === "number" &&
+    (grid.voltageV < GRID_VOLTAGE_MIN_V || grid.voltageV > GRID_VOLTAGE_MAX_V)
+  ) {
     return true;
   }
   if (typeof grid.freqHz === "number" && (grid.freqHz < GRID_HZ_MIN || grid.freqHz > GRID_HZ_MAX)) {
@@ -659,7 +692,11 @@ function gridOutside(grid: GridEvidence): boolean {
 }
 
 function gridSummary(grid: GridEvidence): string {
-  if (typeof grid.houseLoadKw === "number" && grid.houseLoadKw > HOUSE_LOAD_ISLANDING_KW && grid.islandingFailed === true) {
+  if (
+    typeof grid.houseLoadKw === "number" &&
+    grid.houseLoadKw > HOUSE_LOAD_ISLANDING_KW &&
+    grid.islandingFailed === true
+  ) {
     return `House load ${grid.houseLoadKw} kW is above ${HOUSE_LOAD_ISLANDING_KW} kW and islanding failed. Monitor. The inverter stays in the field.`;
   }
   return "Grid voltage or frequency is outside the window. Monitor. The inverter stays in the field.";

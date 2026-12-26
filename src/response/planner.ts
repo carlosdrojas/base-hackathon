@@ -1,14 +1,6 @@
 import { CATALOG, isCatalogAction, maxLevel } from "./catalog.js";
 import { gate, isLowConfidence, isSafetyCase } from "./policy-gate.js";
-import type {
-  ActionType,
-  Alert,
-  DeviceStatus,
-  Gameplan,
-  Hypothesis,
-  PlannedStep,
-  RcaCase,
-} from "./types.js";
+import type { ActionType, Alert, DeviceStatus, Gameplan, Hypothesis, PlannedStep, RcaCase } from "./types.js";
 
 export interface PlannerInput {
   rcaCase: RcaCase; // must carry `hypothesis`
@@ -17,8 +9,6 @@ export interface PlannerInput {
   /** Steps already on the case (with results), for re-planning. */
   history: PlannedStep[];
   onSiteConfirmed: boolean;
-  /** A tech visit has been completed on this case. */
-  visitCompleted: boolean;
   /** Re-planning after the current plan ran out. */
   replan: boolean;
   newStepId: () => string;
@@ -44,7 +34,12 @@ export interface PlanResult {
   denials: { step: PlannedStep; reason: string }[];
 }
 
-function step(action: ActionType, rationale: string, expected_effect: string, params: Record<string, string> = {}): RawStep {
+function step(
+  action: ActionType,
+  rationale: string,
+  expected_effect: string,
+  params: Record<string, string> = {},
+): RawStep {
   return { action, rationale, expected_effect, params };
 }
 
@@ -54,7 +49,11 @@ export function playbook(input: PlannerInput): RawPlan {
   const target = input.allowlist[0];
   const onAllowlist = input.allowlist.includes(fw);
   const photos = { photos_required: "true" };
-  const cause = isSafetyCase(input.rcaCase, input.status) ? "thermal_or_safety_event" : isLowConfidence(input.rcaCase) ? "unknown" : h.root_cause;
+  const cause = isSafetyCase(input.rcaCase, input.status)
+    ? "thermal_or_safety_event"
+    : isLowConfidence(input.rcaCase)
+      ? "unknown"
+      : h.root_cause;
 
   let steps: RawStep[];
   switch (cause) {
@@ -63,42 +62,75 @@ export function playbook(input: PlannerInput): RawPlan {
         step("reboot", "Watchdog reset loop usually clears with a reboot.", "Fault clears after reboot."),
         ...(onAllowlist
           ? []
-          : [step("ota_to_allowlisted", `fw ${fw} is not allow-listed; move to ${target}.`, "Fault clears on allow-listed firmware.", { target_fw: target })]),
+          : [
+              step(
+                "ota_to_allowlisted",
+                `fw ${fw} is not allow-listed; move to ${target}.`,
+                "Fault clears on allow-listed firmware.",
+                { target_fw: target },
+              ),
+            ]),
         step("dispatch_tech", "Remote fixes exhausted; power-cycle on site.", "Tech clears the fault on site."),
       ];
       break;
     case "fw_version_mismatch":
       steps = [
-        step("ota_to_allowlisted", `fw ${fw} is incompatible; update to allow-listed ${target}.`, "Fault clears on allow-listed firmware.", { target_fw: target }),
+        step(
+          "ota_to_allowlisted",
+          `fw ${fw} is incompatible; update to allow-listed ${target}.`,
+          "Fault clears on allow-listed firmware.",
+          { target_fw: target },
+        ),
         step("dispatch_tech", "OTA did not resolve it; inspect on site.", "Tech confirms firmware state."),
       ];
       break;
     case "can_link_unreliable":
       steps = [
-        step("can_health_query", "Confirm the CAN link is flapping before rolling a truck.", "Link-health counters returned."),
-        step("dispatch_tech", "Loose or damaged CAN connector needs hands on site.", "Connector reseated, link stable.", photos),
+        step(
+          "can_health_query",
+          "Confirm the CAN link is flapping before rolling a truck.",
+          "Link-health counters returned.",
+        ),
+        step(
+          "dispatch_tech",
+          "Loose or damaged CAN connector needs hands on site.",
+          "Connector reseated, link stable.",
+          photos,
+        ),
       ];
       break;
     case "install_commissioning_incomplete":
     case "install_wiring_or_sense_error":
-      steps = [step("dispatch_tech", "Installation issue; only fixable on site.", "Install corrected on site.", photos)];
+      steps = [
+        step("dispatch_tech", "Installation issue; only fixable on site.", "Install corrected on site.", photos),
+      ];
       break;
     case "grid_or_home_side_condition":
     case "no_fault_found":
       steps = [
         step("monitor", "Likely transient or home-side; watch before acting.", "No recurrence; latch clears."),
-        step("dispatch_tech", "Fault persists; check the site.", "Tech confirms home-side condition or clears it."),
+        step(
+          "dispatch_tech",
+          "Fault persists; check the site.",
+          "Tech confirms home-side condition or clears it.",
+        ),
       ];
       break;
     case "true_hardware_defect":
       steps = [
-        step("dispatch_tech", "Confirm the hardware failure on site before pulling the unit.", "Tech confirms the failure."),
+        step(
+          "dispatch_tech",
+          "Confirm the hardware failure on site before pulling the unit.",
+          "Tech confirms the failure.",
+        ),
         step("hq_recovery", "Confirmed hardware defect: swap the unit.", "Unit replaced."),
       ];
       break;
     case "thermal_or_safety_event":
       steps = [
-        step("dispatch_tech", "Safety event: make the unit safe on site, with an engineer.", "Unit made safe.", { with_engineer: "true" }),
+        step("dispatch_tech", "Safety event: make the unit safe on site, with an engineer.", "Unit made safe.", {
+          with_engineer: "true",
+        }),
         step("hq_recovery", "Safety unit goes back to HQ.", "Unit replaced."),
       ];
       break;
@@ -126,7 +158,10 @@ export function alertsFor(level: PlannedStep["level"], steps: PlannedStep[]): Al
   const r = (role: Alert["role"], reason: string): Alert => ({ role, reason });
   switch (level) {
     case "L0":
-      return [r("engineer", "Safety (L0) case: no remote actuation, review required."), r("ops", "Safety (L0) case opened.")];
+      return [
+        r("engineer", "Safety (L0) case: no remote actuation, review required."),
+        r("ops", "Safety (L0) case opened."),
+      ];
     case "L1":
       return [r("engineer", "L1 case: informational.")];
     case "L2":
@@ -135,7 +170,8 @@ export function alertsFor(level: PlannedStep["level"], steps: PlannedStep[]): Al
       return [r("engineer", "L3 OTA awaiting engineer approval.")];
     case "L4": {
       const alerts = [r("technician", "Field visit likely."), r("ops", "L4 case: field work planned.")];
-      if (steps.some((s) => s.action === "hq_recovery")) alerts.splice(1, 0, r("driver", "HQ recovery may be needed."));
+      if (steps.some((s) => s.action === "hq_recovery"))
+        alerts.splice(1, 0, r("driver", "HQ recovery may be needed."));
       return alerts;
     }
   }
@@ -168,12 +204,21 @@ export function postProcess(raw: RawPlan, input: PlannerInput, source: Gameplan[
 
   // hq_recovery goes last until a technician confirms hardware failure.
   if (!input.onSiteConfirmed) {
-    steps = [...steps.filter((s) => s.action !== "hq_recovery"), ...steps.filter((s) => s.action === "hq_recovery")];
+    steps = [
+      ...steps.filter((s) => s.action !== "hq_recovery"),
+      ...steps.filter((s) => s.action === "hq_recovery"),
+    ];
   }
 
   // Gate every step. Remote actuation on L0 / unknown / low confidence, off-allow-list OTAs, etc.
   // are kept on the plan as `denied` (visible, logged) rather than silently dropped.
-  const ctx = { rcaCase: c, status: input.status, allowlist: input.allowlist, onSiteConfirmed: input.onSiteConfirmed, phase: "plan" as const };
+  const ctx = {
+    rcaCase: c,
+    status: input.status,
+    allowlist: input.allowlist,
+    onSiteConfirmed: input.onSiteConfirmed,
+    phase: "plan" as const,
+  };
   const denials: PlanResult["denials"] = [];
   for (const s of steps) {
     const g = gate(s, ctx, []);
@@ -205,7 +250,7 @@ export function postProcess(raw: RawPlan, input: PlannerInput, source: Gameplan[
   };
 }
 
-/** Escalation fallback when a re-plan has nothing new: a visit, or HQ recovery if one already happened. */
+/** Escalation fallback when a re-plan has nothing new: a visit, or HQ recovery after hardware confirmation. */
 function withEscalationFallback(raw: RawPlan, input: PlannerInput): RawPlan {
   if (!input.replan) return raw;
   const tried = new Set(input.history.map((s) => s.action));
@@ -219,7 +264,9 @@ function withEscalationFallback(raw: RawPlan, input: PlannerInput): RawPlan {
     steps: [
       {
         action: next,
-        rationale: input.onSiteConfirmed ? "Remote and on-site steps exhausted." : "Remote steps exhausted; needs hands on site.",
+        rationale: input.onSiteConfirmed
+          ? "Remote and on-site steps exhausted."
+          : "Remote steps exhausted; needs hands on site.",
         expected_effect: input.onSiteConfirmed ? "Unit replaced." : "Tech resolves or confirms the fault.",
       },
     ],

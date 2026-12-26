@@ -202,7 +202,7 @@ describe("deterministic detectors", () => {
     assert.equal(run.decision.blockedActionIds.includes("schedule_hq_recovery"), true);
   });
 
-  it("reaches true_hardware_defect only after reboot and reseat both failed", () => {
+  it("infers hardware failure from unsuccessful reboot and reseat when there are no direct readings", () => {
     const unexplained = decide({
       rails: undefined,
       can: undefined,

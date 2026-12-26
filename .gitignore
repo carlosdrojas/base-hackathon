@@ -2,7 +2,7 @@ node_modules
 .env
 dist
 .DS_Store
+.local/
 data/runtime
 data/runtime-austin
-# Regenerated fresh from data_input/*.csv at every server start (see src/response/austin-seed.ts)
 data/austin-fleet.seed.json

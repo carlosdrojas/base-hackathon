@@ -10,7 +10,7 @@ import type {
   User,
   VisitOutcome,
 } from "../response/types.js";
-import { FAULT_CODES, PLANTABLE_FAULTS, faultCodes } from "./fault-codes.js";
+import { FAULT_CODES, faultCodes } from "./fault-codes.js";
 
 // Shape of data/sim-fleet.seed.json (not in types.ts; flagged for integration).
 export interface SimSeed {
@@ -46,12 +46,6 @@ export class FleetSim implements FleetGateway {
 
   get fwAllowlist(): string[] {
     return [...this.data.fw_allowlist];
-  }
-
-  /** Seed extras the engine needs (users, roster, drivers, misdiagnose). */
-  get seed(): Omit<SimSeed, "units"> {
-    const { units: _units, ...rest } = structuredClone(this.data);
-    return rest;
   }
 
   list(): DeviceStatus[] {
@@ -92,7 +86,9 @@ export class FleetSim implements FleetGateway {
         detail = "Monitored: no recurrence, transient latch cleared";
       } else {
         outcome = "no_change";
-        detail = fault ? `Monitored: ${FAULT_CODES[fault]} still active` : "Monitored: unit healthy, nothing to watch";
+        detail = fault
+          ? `Monitored: ${FAULT_CODES[fault]} still active`
+          : "Monitored: unit healthy, nothing to watch";
       }
     } else if (action === "reboot") {
       ({ outcome, detail } = this.reboot(u));
@@ -180,21 +176,16 @@ export class FleetSim implements FleetGateway {
       }
     }
 
-    return this.record(u, "tech_visit", outcome, detail);
-  }
-
-  // ---- demo controls -----------------------------------------------------
-
-  plantFault(vin: string, fault: PlantableFault): void {
-    if (!PLANTABLE_FAULTS.includes(fault)) throw new Error(`FleetSim: not a plantable fault: ${fault}`);
-    const u = this.unit(vin);
-    u.fault = fault;
-    u.fault_time = this.now().toISOString();
-    u.online = true;
-    // A planted fault replaces the pack's scenario: generic §4 behavior and codes apply.
-    delete u.behavior;
-    u.fault_codes = [];
-    if (u.answer_key) u.answer_key = { ...u.answer_key, recommended_action: "planted", expect: "none" };
+    const result = this.record(u, "tech_visit", outcome, detail);
+    if (
+      visit.completed &&
+      !visit.fixed &&
+      !visit.finding &&
+      (outcome === "made_safe" || (outcome === "no_change" && fault === "true_hardware_defect"))
+    ) {
+      result.hardwareConfirmed = true;
+    }
+    return result;
   }
 
   reset(): void {
@@ -204,7 +195,10 @@ export class FleetSim implements FleetGateway {
   // ---- internals ---------------------------------------------------------
 
   private reboot(u: UnitState): { outcome: Outcome; detail: string } {
-    if (u.fault === "thermal_or_safety_event" || u.fault && u.fault_codes?.includes("CORE OVER_TEMP")) {
+    if (
+      u.fault === "thermal_or_safety_event" ||
+      (u.fault && u.fault_codes?.some((code) => ["CORE OVER_TEMP", "CORE IGBT_GRADIENT"].includes(code)))
+    ) {
       return { outcome: "refused_interlock", detail: "Device refused reboot: safety interlock (INV-F900) active" };
     }
     const firstTry = !u.action_history.some((r) => r.action === "reboot");
@@ -217,7 +211,10 @@ export class FleetSim implements FleetGateway {
     switch (u.fault) {
       case "fw_soft_fault_reboot_candidate":
         if (this.flaky && firstTry && flakyForVin(u.vin)) {
-          return { outcome: "no_change", detail: "Rebooted, but watchdog loop recurred (SIM_FLAKY first-try failure)" };
+          return {
+            outcome: "no_change",
+            detail: "Rebooted, but watchdog loop recurred (SIM_FLAKY first-try failure)",
+          };
         }
         this.clearFault(u);
         return { outcome: "cleared", detail: "Rebooted; watchdog loop cleared" };
@@ -237,7 +234,10 @@ export class FleetSim implements FleetGateway {
     if (!target || !this.data.fw_allowlist.includes(target)) {
       throw new Error(`FleetSim: OTA target_fw ${target ?? "(missing)"} is not on the allow-list`);
     }
-    if (u.fault === "thermal_or_safety_event" || u.fault && u.fault_codes?.includes("CORE OVER_TEMP")) {
+    if (
+      u.fault === "thermal_or_safety_event" ||
+      (u.fault && u.fault_codes?.some((code) => ["CORE OVER_TEMP", "CORE IGBT_GRADIENT"].includes(code)))
+    ) {
       return { outcome: "refused_interlock", detail: "Device refused OTA: safety interlock (INV-F900) active" };
     }
     const from = u.fw_version;
@@ -263,7 +263,7 @@ export class FleetSim implements FleetGateway {
     u.fw_version = this.data.fw_allowlist[0];
     u.online = true;
     this.boot(u, "power_on");
-    const justified = JUSTIFIED_PULL.includes(was);
+    const justified = u.answer_key ? !u.answer_key.keep : JUSTIFIED_PULL.includes(was);
     return {
       outcome: "replaced",
       detail: justified
@@ -308,7 +308,6 @@ export class FleetSim implements FleetGateway {
     if (!u) throw new Error(`FleetSim: unknown vin ${vin}`);
     return u;
   }
-
 }
 
 function readOnlyDetail(action: ActionType, fault: PlantableFault | null): string {

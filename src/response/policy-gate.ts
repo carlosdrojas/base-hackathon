@@ -1,7 +1,7 @@
 // Policy gate (design doc §2, §5). Deterministic, pure: same inputs → same answer. This is the
 // thing that decides whether a step may run, not the model.
 
-import { CATALOG } from "./catalog.js";
+import { CATALOG, isCatalogAction } from "./catalog.js";
 import type { DeviceStatus, GateResult, PlannedStep, RcaCase, Role, User } from "./types.js";
 
 export interface GateContext {
@@ -26,14 +26,20 @@ export const MIN_CONFIDENCE = 0.5;
 export function isSafetyCase(c: RcaCase, status?: DeviceStatus): boolean {
   return (
     c.hypothesis?.root_cause === "thermal_or_safety_event" ||
+    c.hypothesis?.signal === "hotModule" ||
+    c.followUp === "unsafe" ||
     c.status === "Escalated L0" ||
-    (status?.active_fault_codes ?? []).some((code) => code.startsWith(SAFETY_FAULT_CODE))
+    (status?.active_fault_codes ?? []).some(
+      (code) =>
+        code.startsWith(SAFETY_FAULT_CODE) ||
+        ["CORE OVER_TEMP", "CORE IGBT_GRADIENT", "CORE CELL_GRADIENT"].includes(code),
+    )
   );
 }
 
 export function isLowConfidence(c: RcaCase): boolean {
   const h = c.hypothesis;
-  return !h || h.root_cause === "unknown" || h.confidence < MIN_CONFIDENCE;
+  return !h || h.root_cause === "unknown" || !Number.isFinite(h.confidence) || h.confidence < MIN_CONFIDENCE;
 }
 
 /** Rules that deny a step regardless of who is asking. */
@@ -48,14 +54,14 @@ function staticDenial(step: PlannedStep, ctx: GateContext): string | null {
     if (c.hypothesis?.root_cause === "unknown" || !c.hypothesis) {
       return "Hypothesis is unknown: no remote actuation until the cause is diagnosed.";
     }
-    if (c.hypothesis.confidence < MIN_CONFIDENCE) {
+    if (isLowConfidence(c)) {
       return `Confidence ${c.hypothesis.confidence.toFixed(2)} < ${MIN_CONFIDENCE}: no remote actuation.`;
     }
   }
   if (step.action === "ota_to_allowlisted") {
     const target = step.params.target_fw;
     if (!target || !ctx.allowlist.includes(target)) {
-      return `OTA target "${target ?? "(none)"}" is not on the firmware allow-list (${ctx.allowlist.join(", ")}). The AI never writes firmware.`;
+      return `OTA target "${target ?? "(none)"}" is not on the firmware allow-list (${ctx.allowlist.join(", ")}).`;
     }
   }
   return null;
@@ -99,8 +105,10 @@ export function missingRoles(step: PlannedStep, approvals: Approvals): Role[] {
  * - with actingUser: may this user approve it, and does their approval complete the requirement?
  */
 export function gate(step: PlannedStep, ctx: GateContext, approvals: Approvals, actingUser?: User): GateResult {
-  if (step.requires !== CATALOG[step.action]?.requires) return { kind: "deny", reason: "Invalid approval requirement." };
-  const denial = staticDenial(step, ctx) ?? (ctx.phase === "plan" ? null : dynamicDenial(step, ctx));
+  if (!isCatalogAction(step.action) || step.requires !== CATALOG[step.action].requires)
+    return { kind: "deny", reason: "Invalid approval requirement." };
+  const preview = ctx.phase === "plan" && !actingUser && approvals.length === 0;
+  const denial = staticDenial(step, ctx) ?? (preview ? null : dynamicDenial(step, ctx));
   if (denial) return { kind: "deny", reason: denial };
 
   if (actingUser) {
@@ -112,7 +120,10 @@ export function gate(step: PlannedStep, ctx: GateContext, approvals: Approvals, 
     }
     if (step.requires === "none") return { kind: "allow" };
     if (approvals.some((a) => a.user.id === actingUser.id)) {
-      return { kind: "deny", reason: `${actingUser.name} already approved this step; it needs a different person.` };
+      return {
+        kind: "deny",
+        reason: `${actingUser.name} already approved this step; it needs a different person.`,
+      };
     }
     if (step.requires === "engineer" && actingUser.role !== "engineer") {
       return {

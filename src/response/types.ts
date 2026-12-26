@@ -47,8 +47,7 @@ export type Approval = "none" | "ops_or_engineer" | "engineer" | "ops_and_engine
 // ---------------------------------------------------------------------------
 
 /**
- * Full truth about one simulated inverter. `fault` is hidden from diagnosis: only the sim, the
- * hypothesis stub, and the telemetry renderer (owned by a teammate) may read it.
+ * Simulation and grading data. Never pass this to diagnosis or planning.
  */
 export interface UnitState {
   vin: string;
@@ -78,9 +77,8 @@ export interface UnitState {
  * do_not_return_hardware). Used only to score outcomes; the agent never sees it.
  */
 export interface AnswerKey {
-  recommended_action: string; // e.g. "L2_install_missing_fan"
   expect: "no_truck" | "on_site" | "pull" | "none";
-  do_not_return_hardware: boolean;
+  keep: boolean;
 }
 
 export interface ActionRecord {
@@ -114,6 +112,7 @@ export interface ActionResult {
     | "nothing_found" //      tech found nothing wrong → avoided false pull
     | "made_safe" //          tech made a safety unit safe; needs HQ recovery
     | "replaced"; //          unit swapped at HQ
+  hardwareConfirmed?: boolean;
   detail: string; // one human-readable line
   status_after: DeviceStatus;
 }
@@ -138,22 +137,10 @@ export interface FleetGateway {
   apply(vin: string, action: ActionType, params?: Record<string, string>): ActionResult;
   /** A technician's on-site work. Only the engine calls this, from completeVisit(). */
   techVisit(vin: string, outcome: VisitOutcome): ActionResult;
-  /** Demo controls. */
-  plantFault(vin: string, fault: PlantableFault): void;
   reset(): void;
-  /** Truth for the hypothesis stub and the telemetry renderer. Never shown to the planner. */
+  /** Simulator state for evaluation. Never shown to the planner. */
   getUnitState(vin: string): UnitState;
 }
-
-/** Hook for the telemetry teammate: renders a unit's truth into CSV rows / FW log + CAN packets. */
-export interface TelemetryRenderer {
-  csvRow(state: UnitState): Record<string, string>;
-  renderPacket(state: UnitState): { fw_log: string; can_stats: unknown };
-}
-
-// ---------------------------------------------------------------------------
-// Diagnosis input (Task 1 owns the real one; we stub it)
-// ---------------------------------------------------------------------------
 
 export interface Hypothesis {
   problem?: import("./problem.js").Problem;
@@ -162,7 +149,7 @@ export interface Hypothesis {
   vin: string;
   root_cause: RootCause;
   confidence: number; // 0–1
-  evidence: string[]; // one-line evidence strings (or Event ids once Task 1 exists)
+  evidence: string[];
   fw_version: string;
   source: "stub" | "task1";
 }
@@ -345,12 +332,12 @@ export interface Scorecard {
   extra_trucks: number; //    tech visits where the key said no truck was needed
   missed_pulls: number; //    key says pull, case resolved without one
   per_case: Record<string, {
-    recommended_action: string; expect: AnswerKey["expect"]; verdict: Verdict; note: string;
+    expect: AnswerKey["expect"]; verdict: Verdict; note: string;
     dnr: boolean; wrong_pull: boolean; extra_truck: boolean; missed_pull: boolean;
   }>;
 }
 
-/** The only API the UI / routes call. */
+/** Response engine operations. */
 export interface ResponseEngine {
   getState(): ResponseState;
   /** Open a case for every faulted unit without an open case; diagnose + plan each. */

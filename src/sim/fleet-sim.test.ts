@@ -10,8 +10,10 @@ type Col = "reboot" | "ota" | "monitor" | "log_dump" | "can_query" | "visit" | "
 
 const VIN = "INV-5001"; // healthy in the seed, fw 3.4.0
 
-function newSim(opts: { flaky?: boolean } = {}) {
-  return { sim: new FleetSim({seed: loadSeed(), ...opts}) };
+function newSim(fault?: PlantableFault, vin = VIN, flaky = false) {
+  const seed = loadSeed();
+  if (fault) seed.units.find(u=>u.vin===vin)!.fault = fault;
+  return { sim: new FleetSim({seed, flaky}) };
 }
 
 function run(sim: FleetSim, col: Col): ActionResult {
@@ -43,8 +45,7 @@ const TABLE: Record<PlantableFault | "healthy", Record<Col, [Outcome, boolean]>>
 for (const [row, cols] of Object.entries(TABLE)) {
   for (const [col, [outcome, faultedAfter]] of Object.entries(cols) as [Col, [Outcome, boolean]][]) {
     test(`§4 table: ${row} × ${col} → ${outcome}`, () => {
-      const { sim } = newSim();
-      if (row !== "healthy") sim.plantFault(VIN, row as PlantableFault);
+      const { sim } = newSim(row === "healthy"?undefined:row as PlantableFault);
       const before = sim.getUnitState(VIN);
       const r = run(sim, col);
       assert.equal(r.outcome, outcome, r.detail);
@@ -66,7 +67,7 @@ test("getStatus derives fault codes from the §4 table; healthy reports none", (
   assert.deepEqual(sim.getStatus(VIN).active_fault_codes, []);
   assert.equal(sim.getStatus(VIN).faulted, false);
   for (const [fault, code] of Object.entries(FAULT_CODES)) {
-    sim.plantFault(VIN, fault as PlantableFault);
+    const {sim} = newSim(fault as PlantableFault);
     assert.deepEqual(sim.getStatus(VIN).active_fault_codes, [code]);
     assert.equal(sim.getStatus(VIN).faulted, true);
   }
@@ -136,7 +137,6 @@ test("reset() restores the seed exactly", () => {
   const { sim } = newSim();
   sim.apply("INV-5003", "reboot");
   sim.apply("INV-5012", "hq_recovery");
-  sim.plantFault("INV-5001", "true_hardware_defect");
   sim.reset();
   const seed = loadSeed();
   for (const u of seed.units) assert.deepEqual(sim.getUnitState(u.vin), u);
@@ -150,13 +150,11 @@ test("unknown vin throws", () => {
 
 test("flakiness is off by default; when on, a flaky VIN's first soft-fault reboot fails, the second clears", () => {
   const flakyVin = ["INV-5003", "INV-5009", "INV-5010", "INV-5011", "INV-5001", "INV-5004", "INV-5006"].find(flakyForVin);
-  const { sim } = newSim({ flaky: true });
-  const off = newSim();
+  const { sim } = newSim("fw_soft_fault_reboot_candidate",flakyVin,true);
+  const off = newSim("fw_soft_fault_reboot_candidate",flakyVin);
   assert.equal(off.sim.flaky, false);
   if (!flakyVin) return; // no seed VIN draws flaky; nothing more to check
-  sim.plantFault(flakyVin, "fw_soft_fault_reboot_candidate");
   assert.equal(sim.apply(flakyVin, "reboot").outcome, "no_change");
   assert.equal(sim.apply(flakyVin, "reboot").outcome, "cleared");
-  off.sim.plantFault(flakyVin, "fw_soft_fault_reboot_candidate");
   assert.equal(off.sim.apply(flakyVin, "reboot").outcome, "cleared");
 });

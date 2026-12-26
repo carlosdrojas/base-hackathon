@@ -1,6 +1,4 @@
-// Loader for data/sim-fleet.seed.json (read-only). The engine needs the allow-list, users, tech
-// roster and drivers; the hypothesis stub needs the planted misdiagnoses.
-
+// File access for the Node build and test fixtures.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

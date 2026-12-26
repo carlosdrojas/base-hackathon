@@ -57,53 +57,6 @@ export type EventType = (typeof EVENT_TYPES)[number];
 export const EVENT_SEVERITIES = ["info", "warn", "fault", "l0"] as const;
 export type EventSeverity = (typeof EVENT_SEVERITIES)[number];
 
-export const CASE_STATUSES = [
-  "Open",
-  "Investigating",
-  "Action pending approval",
-  "Action in progress",
-  "Awaiting field visit",
-  "Awaiting engineer review",
-  "Closed",
-  "Blocked",
-  "Escalated L0",
-  "Incomplete visit",
-] as const;
-export type CaseStatus = (typeof CASE_STATUSES)[number];
-
-export const ROLES = ["technician", "ops", "engineer", "admin"] as const;
-export type Role = (typeof ROLES)[number];
-
-export const ALERT_PARTIES = ["engineer", "ops", "technician", "truck"] as const;
-export type AlertParty = (typeof ALERT_PARTIES)[number];
-
-/** Hackathon stand-in for the inverter database. One row per inverter, healthy rows included. */
-export interface InverterCsvRow {
-  vin: string;
-  assetId?: string;
-  siteId?: string;
-  address?: string;
-  lat?: number;
-  lng?: number;
-  hwRev?: string;
-  sku?: string;
-  fwVersion?: string;
-  installDate?: string;
-  crewId?: string;
-  faulted: "yes" | "no";
-  faultTime?: string;
-  faultCode?: string;
-  faultNotes?: string;
-}
-
-export interface AssetHeader {
-  vin: string;
-  assetId?: string;
-  fwVersion?: string;
-  hwRev?: string;
-  location?: { lat?: number; lng?: number; label?: string };
-}
-
 export interface RawRef {
   file: string;
   startTs?: string;
@@ -126,12 +79,6 @@ export interface FieldEvent {
   detectorVersion: string;
 }
 
-export interface PriorCaseRef {
-  caseId: string;
-  outcome?: string;
-  rootCauseClass?: RootCauseClass;
-}
-
 /** Task 1 output. */
 export interface Hypothesis {
   rootCauseClass: RootCauseClass;
@@ -139,32 +86,4 @@ export interface Hypothesis {
   differentials: RootCauseClass[];
   evidenceRefs: string[];
   humanSummary: string;
-}
-
-export interface ServiceSchedule {
-  kind: "technician_visit" | "hq_recovery";
-}
-
-/** Task 2 output. Policy still has to accept it before anything runs. */
-export interface Gameplan {
-  recommendedActionId: ActionId;
-  level: PermissionLevel;
-  playbookId: string | null;
-  alertParties: AlertParty[];
-  schedule: ServiceSchedule | null;
-  humanSummary: string;
-}
-
-export interface DebugInput {
-  caseId: string;
-  asset: AssetHeader;
-  events: FieldEvent[];
-  priorCases: PriorCaseRef[];
-}
-
-export interface GameplanInput {
-  caseId: string;
-  hypothesis: Hypothesis;
-  /** True when an L0 safety signature is already on the case. */
-  l0Present: boolean;
 }

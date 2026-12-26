@@ -15,11 +15,16 @@ export function problemFor(p: Row, h: Hypothesis) {
   if (+p.can_bus_off_count) return "linkOff";
   if (+p.can_dropped_frames) return "drops";
   switch (h.root_cause) {
-    case "install_commissioning_incomplete": return "setup";
-    case "fw_version_mismatch": return "firmware";
-    case "fw_soft_fault_reboot_candidate": return "restarts";
-    case "grid_or_home_side_condition": return "home";
-    case "true_hardware_defect": return "persistent";
+    case "install_commissioning_incomplete":
+      return "setup";
+    case "fw_version_mismatch":
+      return "firmware";
+    case "fw_soft_fault_reboot_candidate":
+      return "restarts";
+    case "grid_or_home_side_condition":
+      return "home";
+    case "true_hardware_defect":
+      return "persistent";
     case "no_fault_found":
       if (+p.watchdog_resets === 1) return "once";
       if (+p.t_ambient_c >= 40) return "warm";

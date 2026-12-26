@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DefaultResponseEngine } from "./engine.js";
-import { StubHypothesisSource } from "./test-diagnosis.js";
+import { FAULT_CODES } from "../sim/fault-codes.js";
 import { FleetSim } from "../sim/fleet-sim.js";
 import { loadSeed } from "./seed.js";
 import type { ActionType, RcaCase, ResponseEngine, User } from "./types.js";
@@ -23,26 +23,57 @@ const ENG = user("u-park");
 const ADMIN = user("u-admin");
 
 async function setup() {
-  const fleet = new FleetSim({seed});
-  const engine: ResponseEngine = new DefaultResponseEngine(fleet, new StubHypothesisSource(fleet, seed.misdiagnose), {
-    seed,
-    clock: () => new Date("2026-09-26T18:20:00Z"),
-  });
+  const fleet = new FleetSim({ seed });
+  const engine: ResponseEngine = new DefaultResponseEngine(
+    fleet,
+    {
+      async diagnose(case_id, status) {
+        // Exercise verifier escalation with a deliberately misleading test diagnosis.
+        const code = status.active_fault_codes[0];
+        const cause = Object.entries(FAULT_CODES).find(
+          ([, value]) => value === code,
+        )![0] as keyof typeof FAULT_CODES;
+        const misleading = cause === "can_link_unreliable";
+        return {
+          case_id,
+          vin: status.vin,
+          root_cause: misleading ? "fw_soft_fault_reboot_candidate" : cause,
+          confidence: misleading ? 0.62 : 0.9,
+          source: "stub",
+          evidence: [code],
+          fw_version: status.fw_version,
+        };
+      },
+    },
+    {
+      seed,
+      clock: () => new Date("2026-09-26T18:20:00Z"),
+    },
+  );
   await engine.ingestFaults();
   await engine.tick();
   return { fleet, engine };
 }
 
 function caseOf(engine: ResponseEngine, vin: string): RcaCase {
-  const c = engine.getState().cases.find((x) => x.vin === vin && x.status !== "Closed") ??
-    engine.getState().cases.filter((x) => x.vin === vin).at(-1);
+  const c =
+    engine.getState().cases.find((x) => x.vin === vin && x.status !== "Closed") ??
+    engine
+      .getState()
+      .cases.filter((x) => x.vin === vin)
+      .at(-1);
   assert.ok(c, `no case for ${vin}`);
   return c;
 }
 
 function pendingStep(engine: ResponseEngine, vin: string, action: ActionType) {
-  const s = caseOf(engine, vin).gameplan!.steps.find((x) => x.action === action && x.state === "awaiting_approval");
-  assert.ok(s, `no ${action} awaiting approval on ${vin}: ${JSON.stringify(caseOf(engine, vin).gameplan!.steps.map((x) => [x.action, x.state]))}`);
+  const s = caseOf(engine, vin).gameplan!.steps.find(
+    (x) => x.action === action && x.state === "awaiting_approval",
+  );
+  assert.ok(
+    s,
+    `no ${action} awaiting approval on ${vin}: ${JSON.stringify(caseOf(engine, vin).gameplan!.steps.map((x) => [x.action, x.state]))}`,
+  );
   return s;
 }
 
@@ -67,7 +98,10 @@ test("ingest opens one case per faulted unit, planned by the playbook", async ()
     assert.ok(c.hypothesis && c.gameplan, c.case_id);
     assert.equal(c.gameplan.source, "playbook");
     for (const k of ["case_opened", "hypothesis", "gameplan", "alert_sent"]) {
-      assert.ok(c.timeline.some((e) => e.kind === k), `${c.vin} missing ${k}`);
+      assert.ok(
+        c.timeline.some((e) => e.kind === k),
+        `${c.vin} missing ${k}`,
+      );
     }
   }
   // Healthy units get no case.
@@ -113,9 +147,19 @@ test("Scene 2 — INV-5005 misdiagnosed: reboot fails, verifier escalates to a t
   assert.equal(v.photos_required, true);
   assert.ok(v.brief.length > 0 && v.checklist.length >= 3 && v.checklist.length <= 6);
   // Photos are required; ops can't complete visits.
-  await assert.rejects(engine.completeVisit(v.visit_id, OSEI, { completed: true, photos_attached: false }), /Photos/);
-  await assert.rejects(engine.completeVisit(v.visit_id, OPS, { completed: true, photos_attached: true }), /technician/);
-  await engine.completeVisit(v.visit_id, OSEI, { completed: true, photos_attached: true, notes: "CAN connector loose" });
+  await assert.rejects(
+    engine.completeVisit(v.visit_id, OSEI, { completed: true, photos_attached: false }),
+    /Photos/,
+  );
+  await assert.rejects(
+    engine.completeVisit(v.visit_id, OPS, { completed: true, photos_attached: true }),
+    /technician/,
+  );
+  await engine.completeVisit(v.visit_id, OSEI, {
+    completed: true,
+    photos_attached: true,
+    notes: "CAN connector loose",
+  });
   c = caseOf(engine, "INV-5005");
   assert.equal(c.status, "Engineer review");
   assert.equal(c.outcome, "fixed_on_site");
@@ -128,7 +172,7 @@ test("Scene 3 — INV-5007 thermal: no reboot planned, Escalated L0, made safe, 
   let c = caseOf(engine, "INV-5007");
   assert.equal(c.status, "Escalated L0");
   assert.equal(c.gameplan!.level, "L0");
-  assert.ok(!c.gameplan!.steps.some(s => s.action === "reboot"));
+  assert.ok(!c.gameplan!.steps.some((s) => s.action === "reboot"));
   assert.ok(c.timeline.some((e) => e.kind === "alert_sent" && (e.detail as { role: string }).role === "engineer"));
 
   await approve(engine, "INV-5007", "dispatch_tech", OPS);
@@ -163,7 +207,10 @@ test("Scene 3b — an isolated but still faulty unit cannot close", async () => 
   const id = caseOf(engine, "INV-5007").case_id;
   await assert.rejects(engine.closeCase(id, ENG, "too early"), /Escalated L0/);
   await approve(engine, "INV-5007", "dispatch_tech", ENG);
-  await engine.completeVisit(scheduledVisit(engine, "INV-5007").visit_id, FENWICK, { completed: true, photos_attached: false });
+  await engine.completeVisit(scheduledVisit(engine, "INV-5007").visit_id, FENWICK, {
+    completed: true,
+    photos_attached: false,
+  });
   await assert.rejects(engine.closeCase(id, ENG, "Still faulty"), /Escalated L0/);
 });
 
@@ -199,7 +246,10 @@ test("Scene 5 — INV-5009/5010/5011 on 3.3.0: bug report, never a patch", async
   for (const vin of r.vins) {
     assert.ok(caseOf(engine, vin).timeline.some((e) => e.kind === "bug_report_linked"));
     // Soft fault on non-allow-listed fw: reboot first, OTA queued behind it.
-    assert.deepEqual(caseOf(engine, vin).gameplan!.steps.map((s) => s.action), ["reboot", "ota_to_allowlisted", "dispatch_tech"]);
+    assert.deepEqual(
+      caseOf(engine, vin).gameplan!.steps.map((s) => s.action),
+      ["reboot", "ota_to_allowlisted", "dispatch_tech"],
+    );
     await approve(engine, vin, "reboot", OPS);
     assert.equal(caseOf(engine, vin).outcome, "fixed_remote");
   }
@@ -245,8 +295,15 @@ test("incomplete visit bounces: needs a reason, re-queues the visit", async () =
   await approve(engine, "INV-5005", "reboot", OPS);
   await approve(engine, "INV-5005", "dispatch_tech", OPS);
   const v = scheduledVisit(engine, "INV-5005");
-  await assert.rejects(engine.completeVisit(v.visit_id, OSEI, { completed: false, photos_attached: false }), /incomplete_reason/);
-  await engine.completeVisit(v.visit_id, OSEI, { completed: false, photos_attached: false, incomplete_reason: "access" });
+  await assert.rejects(
+    engine.completeVisit(v.visit_id, OSEI, { completed: false, photos_attached: false }),
+    /incomplete_reason/,
+  );
+  await engine.completeVisit(v.visit_id, OSEI, {
+    completed: false,
+    photos_attached: false,
+    incomplete_reason: "access",
+  });
   const c = caseOf(engine, "INV-5005");
   assert.ok(c.timeline.some((e) => e.kind === "visit_incomplete"));
   assert.equal(c.status, "Action pending");
@@ -264,14 +321,23 @@ test("full demo run: final statuses, outcomes and metrics", async () => {
   // Scene 2
   await approve(engine, "INV-5005", "reboot", OPS);
   await approve(engine, "INV-5005", "dispatch_tech", OPS);
-  await engine.completeVisit(scheduledVisit(engine, "INV-5005").visit_id, OSEI, { completed: true, photos_attached: true });
+  await engine.completeVisit(scheduledVisit(engine, "INV-5005").visit_id, OSEI, {
+    completed: true,
+    photos_attached: true,
+  });
   // Scene 3 (incl. one denied double-approval)
   await approve(engine, "INV-5007", "dispatch_tech", OPS);
-  await engine.completeVisit(scheduledVisit(engine, "INV-5007").visit_id, FENWICK, { completed: true, photos_attached: true });
+  await engine.completeVisit(scheduledVisit(engine, "INV-5007").visit_id, FENWICK, {
+    completed: true,
+    photos_attached: true,
+  });
   await approve(engine, "INV-5007", "hq_recovery", ENG);
   await approve(engine, "INV-5007", "hq_recovery", ENG);
   await approve(engine, "INV-5007", "hq_recovery", OPS);
-  await engine.completeVisit(scheduledVisit(engine, "INV-5007").visit_id, DRIVER, { completed: true, photos_attached: true });
+  await engine.completeVisit(scheduledVisit(engine, "INV-5007").visit_id, DRIVER, {
+    completed: true,
+    photos_attached: true,
+  });
   // Scene 4 (incl. ops denied)
   await approve(engine, "INV-5008", "ota_to_allowlisted", OPS);
   await approve(engine, "INV-5008", "ota_to_allowlisted", ENG);
@@ -279,10 +345,16 @@ test("full demo run: final statuses, outcomes and metrics", async () => {
   for (const vin of ["INV-5009", "INV-5010", "INV-5011"]) await approve(engine, vin, "reboot", ENG);
   // INV-5012
   await approve(engine, "INV-5012", "dispatch_tech", OPS);
-  await engine.completeVisit(scheduledVisit(engine, "INV-5012").visit_id, FENWICK, { completed: true, photos_attached: true });
+  await engine.completeVisit(scheduledVisit(engine, "INV-5012").visit_id, FENWICK, {
+    completed: true,
+    photos_attached: true,
+  });
   await approve(engine, "INV-5012", "hq_recovery", OPS);
   await approve(engine, "INV-5012", "hq_recovery", ENG);
-  await engine.completeVisit(scheduledVisit(engine, "INV-5012").visit_id, DRIVER, { completed: true, photos_attached: true });
+  await engine.completeVisit(scheduledVisit(engine, "INV-5012").visit_id, DRIVER, {
+    completed: true,
+    photos_attached: true,
+  });
   await engine.tick();
 
   const expected: Record<string, RcaCase["outcome"]> = {
@@ -314,5 +386,4 @@ test("full demo run: final statuses, outcomes and metrics", async () => {
   assert.equal(m.unnecessary_pulls, 0);
   // 5007 double approval + 5008 ops OTA.
   assert.equal(m.gate_denials, 2);
-
 });
