@@ -1,12 +1,13 @@
+import { problemFor } from "./problem.js";
 // Diagnosis for the Core telemetry pack: runs the team's Task 1 detectors (src/field-rca/detectors,
 // Megan) on the unit's packet row instead of reading simulator truth. The answer key and scenario
-// label are never consulted. Falls back to the stub for units with no packet (e.g. a planted fault).
+// label are never consulted.
 
-import { runDetectors } from "../field-rca/detectors/run.js";
+import { hardwareSignal, runDetectors } from "../field-rca/detectors/run.js";
 import { evidenceFromPacketRow } from "../field-rca/detectors/from-packet.js";
 import type { FwManifest } from "../field-rca/detectors/evidence.js";
 import type { Row } from "../sim/core-pack.js";
-import type { DeviceStatus, FleetGateway, Hypothesis, HypothesisSource, RootCause } from "./types.js";
+import type { DeviceStatus, Hypothesis, HypothesisSource, RootCause } from "./types.js";
 
 /** Packet readings worth putting in front of the planner (and a human) as one evidence line. */
 function packetHighlights(row: Row): string | null {
@@ -44,14 +45,11 @@ export class DetectorHypothesisSource implements HypothesisSource {
     private readonly packets: Map<string, Row>,
     private readonly events: Map<string, Row[]>,
     private readonly manifest: FwManifest,
-    private readonly fallback: HypothesisSource,
-    private readonly gateway: FleetGateway,
   ) {}
 
   async diagnose(caseId: string, status: DeviceStatus): Promise<Hypothesis> {
     const row = this.packets.get(status.vin);
-    // A planted fault drops the unit's scenario: the packet no longer describes it.
-    if (!row || !this.gateway.getUnitState(status.vin).scenario) return this.fallback.diagnose(caseId, status);
+    if (!row) throw new Error("Missing telemetry packet");
 
     const run = runDetectors(evidenceFromPacketRow(row), this.manifest);
     const d = run.decision;
@@ -61,14 +59,17 @@ export class DetectorHypothesisSource implements HypothesisSource {
       ...[eventSummary(this.events.get(status.vin)), packetHighlights(row)].filter((x): x is string => !!x),
       `Device reports ${status.active_fault_codes.join(", ") || "no active fault codes"} · fw ${status.fw_version}`,
     ];
-    return {
+    const diagnosis: Hypothesis = {
       case_id: caseId,
       vin: status.vin,
+      signal: hardwareSignal(evidenceFromPacketRow(row)),
       root_cause: d.rootCauseClass as RootCause,
       confidence: d.confidence,
       evidence,
       fw_version: status.fw_version,
       source: "task1",
     };
+    diagnosis.problem = problemFor(row, diagnosis);
+    return diagnosis;
   }
 }

@@ -3,24 +3,21 @@
 // outcomes are graded against inventory.csv's answer key.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { DATA_INPUT_DIR, loadCorePack } from "../sim/core-pack.js";
 import { FleetSim } from "../sim/fleet-sim.js";
 import { DetectorHypothesisSource } from "./detector-hypothesis.js";
 import { DefaultResponseEngine } from "./engine.js";
-import { StubHypothesisSource } from "./hypothesis-source.js";
 import { loadSeed, type FleetSeed } from "./seed.js";
 import type { ResponseEngine, User } from "./types.js";
 
-export function buildCore(dir = mkdtempSync(join(tmpdir(), "core-"))) {
+export function buildCore() {
   const { units: _u, ...base } = loadSeed();
   const pack = loadCorePack(base);
-  const fleet = new FleetSim({ seed: pack.seed, runtimePath: join(dir, "sim.json") });
-  const manifest = JSON.parse(readFileSync(join(DATA_INPUT_DIR, "fw_allowlist.json"), "utf8"));
-  const dx = new DetectorHypothesisSource(pack.packets, pack.events, manifest, new StubHypothesisSource(fleet, {}), fleet);
-  const engine = new DefaultResponseEngine(fleet, dx, { runtimeDir: dir, planner: "playbook", seed: pack.seed as FleetSeed, fleetSource: "core" });
+  const fleet = new FleetSim({ seed: pack.seed });
+  const manifest = JSON.parse(readFileSync(DATA_INPUT_DIR + "/fw_allowlist.json", "utf8"));
+  const dx = new DetectorHypothesisSource(pack.packets, pack.events, manifest);
+  const engine = new DefaultResponseEngine(fleet, dx, { seed: pack.seed as FleetSeed, fleetSource: "core" });
   return { engine, fleet, pack };
 }
 
@@ -68,12 +65,4 @@ test("driving the core fleet end to end never pulls do-not-return hardware", asy
   assert.equal(card.missed_pulls, 0);
   assert.equal(card.wrong_pulls, 0);
   assert.equal(card.dnr_kept, card.dnr_resolved);
-});
-
-test("the app fleet is real hardware only: 48 inventory units, no detector fixtures", () => {
-  const { units: _u, ...base } = loadSeed();
-  const pack = loadCorePack(base, DATA_INPUT_DIR, { includeFixtures: false });
-  assert.equal(pack.seed.units.length, 48);
-  assert.ok(pack.seed.units.every((u) => !u.vin.startsWith("BP-CORE-900")));
-  assert.equal(pack.seed.units.filter((u) => u.site.startsWith("Austin,")).length, 4);
 });

@@ -132,15 +132,12 @@ export interface CorePack {
 export function loadCorePack(
   base: Omit<SimSeed, "units">,
   dir = DATA_INPUT_DIR,
-  opts: { includeFixtures?: boolean } = {},
 ): CorePack {
   const inventory = new Map(readCsv(join(dir, "inventory.csv")).map((r) => [r.vin, r]));
-  // Detector fixtures (fixture_* rows) have no inventory row. The app shows real hardware only;
-  // tests keep them for the firmware / CAN / watchdog paths.
-  const packetRows = readCsv(join(dir, "packet_at_fault_time.csv")).filter((r) => opts.includeFixtures !== false || inventory.has(r.vin));
+  const packetRows = readCsv(join(dir, "packet_at_fault_time.csv"));
   const events = new Map<string, Row[]>();
   if (existsSync(join(dir, "events.csv"))) {
-    for (const e of readCsv(join(dir, "events.csv"))) events.set(e.vin, [...(events.get(e.vin) ?? []), e]);
+    for (const e of readCsv(join(dir, "events.csv"))) events.set(e.vin, [...(events.get(e.vin) ?? []), {event: e.event, edge: e.edge, ts_utc: e.ts_utc}]);
   }
   const manifest = JSON.parse(readFileSync(join(dir, "fw_allowlist.json"), "utf8")) as { signedForAllRevs?: string[] };
   const allowlist = [...(manifest.signedForAllRevs ?? [])].sort(byVersionDesc);
@@ -169,7 +166,7 @@ export function loadCorePack(
       uptime_s: 3600 * (24 + (i % 90)),
       last_boot_reason: row.boot_reason === "WDT" ? "WDT" : "power_on",
       action_history: [],
-      scenario: row.scenario,
+      behavior: { tech: spec.tech, monitor: spec.monitor, reboot: spec.reboot },
       fault_codes: faulted ? packetCodes(row) : [],
       answer_key: {
         recommended_action: inv?.recommended_action ?? spec.recommended ?? "none",
@@ -187,7 +184,9 @@ export function loadCorePack(
       misdiagnose: {},
       units,
     },
-    packets: new Map(packetRows.map((r) => [r.vin, r])),
+    packets: new Map(packetRows.map(({ scenario, expected_action, expected_level, expected_root_cause, ...readings }) =>
+      [readings.vin, readings])),
+
     events,
   };
 }

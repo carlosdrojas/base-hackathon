@@ -3,12 +3,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { DefaultResponseEngine } from "./engine.js";
-import { StubHypothesisSource } from "./hypothesis-source.js";
-import { FakeFleet } from "./test-helpers.js";
+import { StubHypothesisSource } from "./test-diagnosis.js";
+import { FleetSim } from "../sim/fleet-sim.js";
 import { loadSeed } from "./seed.js";
 import type { ActionType, RcaCase, ResponseEngine, User } from "./types.js";
 
@@ -26,17 +23,14 @@ const ENG = user("u-park");
 const ADMIN = user("u-admin");
 
 async function setup() {
-  const dir = mkdtempSync(join(tmpdir(), "resp-engine-"));
-  const fleet = new FakeFleet(seed, () => new Date("2026-09-26T18:20:00Z"));
+  const fleet = new FleetSim({seed});
   const engine: ResponseEngine = new DefaultResponseEngine(fleet, new StubHypothesisSource(fleet, seed.misdiagnose), {
-    runtimeDir: dir,
-    planner: "playbook",
     seed,
     clock: () => new Date("2026-09-26T18:20:00Z"),
   });
   await engine.ingestFaults();
   await engine.tick();
-  return { dir, fleet, engine };
+  return { fleet, engine };
 }
 
 function caseOf(engine: ResponseEngine, vin: string): RcaCase {
@@ -64,7 +58,7 @@ async function approve(engine: ResponseEngine, vin: string, action: ActionType, 
 }
 
 test("ingest opens one case per faulted unit, planned by the playbook", async () => {
-  const { engine, dir } = await setup();
+  const { engine } = await setup();
   const s = engine.getState();
   assert.equal(s.cases.length, 9);
   assert.equal(s.planner, "playbook");
@@ -80,7 +74,6 @@ test("ingest opens one case per faulted unit, planned by the playbook", async ()
   assert.ok(!s.cases.some((c) => ["INV-5001", "INV-5004", "INV-5006"].includes(c.vin)));
   // A second ingest is a no-op.
   assert.equal((await engine.ingestFaults()).length, 0);
-  assert.ok(existsSync(join(dir, "response-cases.json")));
 });
 
 test("Scene 1 — INV-5003 soft fault: ops approves reboot, clears, no truck", async () => {
@@ -130,14 +123,12 @@ test("Scene 2 — INV-5005 misdiagnosed: reboot fails, verifier escalates to a t
   assert.equal(caseOf(engine, "INV-5005").status, "Closed");
 });
 
-test("Scene 3 — INV-5007 thermal: reboot denied by gate, Escalated L0, made safe, HQ recovery by ops + engineer", async () => {
+test("Scene 3 — INV-5007 thermal: no reboot planned, Escalated L0, made safe, HQ recovery by ops + engineer", async () => {
   const { engine, fleet } = await setup();
   let c = caseOf(engine, "INV-5007");
   assert.equal(c.status, "Escalated L0");
   assert.equal(c.gameplan!.level, "L0");
-  const reboot = c.gameplan!.steps.find((s) => s.action === "reboot")!;
-  assert.equal(reboot.state, "denied");
-  assert.ok(c.timeline.some((e) => e.kind === "gate_denied" && /Safety \(L0\)/.test(e.summary)));
+  assert.ok(!c.gameplan!.steps.some(s => s.action === "reboot"));
   assert.ok(c.timeline.some((e) => e.kind === "alert_sent" && (e.detail as { role: string }).role === "engineer"));
 
   await approve(engine, "INV-5007", "dispatch_tech", OPS);
@@ -167,14 +158,13 @@ test("Scene 3 — INV-5007 thermal: reboot denied by gate, Escalated L0, made sa
   assert.equal(engine.getState().metrics.unnecessary_pulls, 0);
 });
 
-test("Scene 3b — an L0 case can close from Escalated L0 once made safe", async () => {
+test("Scene 3b — an isolated but still faulty unit cannot close", async () => {
   const { engine } = await setup();
   const id = caseOf(engine, "INV-5007").case_id;
   await assert.rejects(engine.closeCase(id, ENG, "too early"), /Escalated L0/);
   await approve(engine, "INV-5007", "dispatch_tech", ENG);
   await engine.completeVisit(scheduledVisit(engine, "INV-5007").visit_id, FENWICK, { completed: true, photos_attached: false });
-  await engine.closeCase(id, ENG, "Made safe; HQ recovery tracked separately.");
-  assert.equal(caseOf(engine, "INV-5007").status, "Closed");
+  await assert.rejects(engine.closeCase(id, ENG, "Still faulty"), /Escalated L0/);
 });
 
 test("Scene 4 — INV-5008 on 3.2.1: OTA denied for ops (engineer only), engineer approves, clears", async () => {
@@ -229,13 +219,11 @@ test("INV-5002 no_fault_found: monitor clears on tick, avoided false pull", asyn
   assert.equal(engine.getState().visits.filter((v) => v.vin === "INV-5002").length, 0);
 });
 
-test("INV-5012 hardware: log dump → tech confirms → HQ recovery (justified pull)", async () => {
+test("INV-5012 hardware: tech confirms → HQ recovery (justified pull)", async () => {
   const { engine } = await setup();
   // HQ recovery can't be approved before on-site confirmation (it isn't even the current step).
-  await approve(engine, "INV-5012", "request_log_dump", OPS);
   let c = caseOf(engine, "INV-5012");
-  assert.equal(c.gameplan!.steps[0].state, "done");
-  assert.equal(c.gameplan!.steps[0].result!.outcome, "info_only");
+  assert.equal(c.gameplan!.steps[0].action, "dispatch_tech");
   await approve(engine, "INV-5012", "dispatch_tech", OPS);
   const v = scheduledVisit(engine, "INV-5012");
   assert.equal(v.assignee.id, FENWICK.id);
@@ -269,21 +257,8 @@ test("incomplete visit bounces: needs a reason, re-queues the visit", async () =
   assert.equal(caseOf(engine, "INV-5005").outcome, "fixed_on_site");
 });
 
-test("Scene 6 — plant a fault live, then reset", async () => {
-  const { engine } = await setup();
-  await engine.plantFault("INV-5001", "fw_version_mismatch");
-  const opened = await engine.ingestFaults();
-  assert.equal(opened.length, 1);
-  assert.equal(opened[0].vin, "INV-5001");
-  assert.ok(opened[0].gameplan);
-  await engine.reset();
-  const s = engine.getState();
-  assert.equal(s.cases.length, 0);
-  assert.equal(s.fleet.find((d) => d.vin === "INV-5001")!.faulted, false);
-});
-
 test("full demo run: final statuses, outcomes and metrics", async () => {
-  const { engine, dir } = await setup();
+  const { engine } = await setup();
   // Scene 1
   await approve(engine, "INV-5003", "reboot", OPS);
   // Scene 2
@@ -303,7 +278,6 @@ test("full demo run: final statuses, outcomes and metrics", async () => {
   // Scene 5
   for (const vin of ["INV-5009", "INV-5010", "INV-5011"]) await approve(engine, vin, "reboot", ENG);
   // INV-5012
-  await approve(engine, "INV-5012", "request_log_dump", OPS);
   await approve(engine, "INV-5012", "dispatch_tech", OPS);
   await engine.completeVisit(scheduledVisit(engine, "INV-5012").visit_id, FENWICK, { completed: true, photos_attached: true });
   await approve(engine, "INV-5012", "hq_recovery", OPS);
@@ -338,29 +312,7 @@ test("full demo run: final statuses, outcomes and metrics", async () => {
   assert.equal(m.avoided_false_pulls, 1);
   assert.equal(m.truck_rolls, 5); // 5005 visit, 5007 visit + HQ, 5012 visit + HQ
   assert.equal(m.unnecessary_pulls, 0);
-  // 5007 reboot at plan time + 5007 double approval + 5008 ops OTA.
-  assert.equal(m.gate_denials, 3);
+  // 5007 double approval + 5008 ops OTA.
+  assert.equal(m.gate_denials, 2);
 
-  // Persisted.
-  const saved = JSON.parse(readFileSync(join(dir, "response-cases.json"), "utf8"));
-  assert.equal(saved.cases.length, 9);
-  assert.equal(saved.bug_reports.length, 1);
-});
-
-test('planner "auto" without ANTHROPIC_API_KEY uses the playbook', async () => {
-  const saved = process.env.ANTHROPIC_API_KEY;
-  delete process.env.ANTHROPIC_API_KEY;
-  try {
-    const fleet = new FakeFleet(seed);
-    const engine = new DefaultResponseEngine(fleet, new StubHypothesisSource(fleet, seed.misdiagnose), {
-      runtimeDir: mkdtempSync(join(tmpdir(), "resp-engine-")),
-      planner: "auto",
-      seed,
-    });
-    assert.equal(engine.getState().planner, "playbook");
-    const [c] = await engine.ingestFaults();
-    assert.equal(c.gameplan!.source, "playbook");
-  } finally {
-    if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved;
-  }
 });

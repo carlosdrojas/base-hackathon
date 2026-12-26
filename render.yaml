@@ -1,5 +1,5 @@
-# One-click deploy of the ARCA dashboard on Render (free web service).
-# Runs on the synthetic data_input/ pack; no ERCOT or Anthropic keys needed.
+# One-click deploy of the ARCA static site on Render (free web service).
+# Runs on the synthetic data_input/ pack; no credentials needed.
 services:
   - type: web
     name: arca-demo
@@ -7,10 +7,7 @@ services:
     plan: free
     buildCommand: npm ci && npm run build
     startCommand: node dist/dashboard-server.js
-    healthCheckPath: /login
+    healthCheckPath: /
     envVars:
       - key: NODE_VERSION
         value: "22"
-      # Shared demo state: restore the seed fleet after 30 idle minutes (src/response/routes.ts)
-      - key: DEMO_IDLE_RESET_MINUTES
-        value: "30"

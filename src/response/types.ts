@@ -1,6 +1,4 @@
 // Shared contracts for the Response Agent + Fake Fleet.
-// Design: docs/field-rca/response-agent.md. Parallel builders code against this file and must
-// not edit it; if something is missing, add it in your own file and flag it at integration.
 
 // ---------------------------------------------------------------------------
 // Taxonomy (closed sets, from docs/field-rca/software-structure.md)
@@ -70,7 +68,7 @@ export interface UnitState {
   last_boot_reason: "power_on" | "WDT" | "reboot_cmd" | "ota";
   action_history: ActionRecord[];
   /** Base Core telemetry pack only (data_input/). Absent on the 12-unit demo fleet. */
-  scenario?: string; // ground-truth scenario label, never shown to diagnosis or the planner
+  behavior?: Pick<import("../sim/core-pack.js").ScenarioSpec, "tech" | "monitor" | "reboot">;
   fault_codes?: string[]; // codes the device reports while faulted (from packet detector bits)
   answer_key?: AnswerKey; // evaluation only
 }
@@ -121,10 +119,15 @@ export interface ActionResult {
 }
 
 /** Field-visit completion submitted by a technician. */
+export const findings = ["hardware", "wiring", "cooling", "other"] as const;
+export const reasons = ["parts", "access", "did_not_know", "unsafe", "needs_engineer"] as const;
 export interface VisitOutcome {
+  finding?: typeof findings[number];
+  fixed?: boolean;
+  simulated?: boolean;
   completed: boolean;
   photos_attached: boolean; // required for connector / install jobs
-  incomplete_reason?: "parts" | "access" | "did_not_know" | "unsafe" | "needs_engineer";
+  incomplete_reason?: typeof reasons[number];
   notes?: string;
 }
 
@@ -153,6 +156,8 @@ export interface TelemetryRenderer {
 // ---------------------------------------------------------------------------
 
 export interface Hypothesis {
+  problem?: import("./problem.js").Problem;
+  signal?: ReturnType<typeof import("../field-rca/detectors/run.js").hardwareSignal>;
   case_id: string;
   vin: string;
   root_cause: RootCause;
@@ -184,7 +189,6 @@ export type StepState =
   | "planned"
   | "awaiting_approval"
   | "approved"
-  | "rejected"
   | "denied" //    blocked by the policy gate
   | "running"
   | "done"
@@ -200,7 +204,7 @@ export interface PlannedStep {
   expected_effect: string;
   rationale: string;
   state: StepState;
-  approvals: { user: User; ts: string }[];
+  approvals: { user: User; ts: string; simulated?: boolean }[];
   result?: ActionResult;
 }
 
@@ -215,7 +219,7 @@ export interface Gameplan {
   steps: PlannedStep[]; // ordered, cheapest / safest first
   alerts: Alert[];
   summary: string;
-  source: "claude" | "playbook";
+  source: "playbook";
   created_at: string;
 }
 
@@ -229,6 +233,7 @@ export interface ScheduledVisit {
   slot_end: string;
   brief: string; // short "why you are here"
   checklist: string[];
+  bring: string;
   photos_required: boolean;
   state: "scheduled" | "completed" | "incomplete";
   outcome?: VisitOutcome;
@@ -243,7 +248,7 @@ export interface BugReport {
   title: string;
   body_md: string;
   recommendation: string; // e.g. "OTA affected units to allow-listed 3.4.0" — never a patch
-  source: "claude" | "template";
+  source: "template";
   created_at: string;
 }
 
@@ -254,6 +259,7 @@ export type CaseEventKind =
   | "approval_requested"
   | "approved"
   | "rejected"
+  | "resumed"
   | "gate_denied"
   | "action_run"
   | "verify_pass"
@@ -278,6 +284,8 @@ export interface CaseEvent {
 }
 
 export interface RcaCase {
+  hold?: { actor: User; reason: string; step: string };
+  followUp?: "wiring" | "cooling" | "other" | "recheck" | NonNullable<VisitOutcome["incomplete_reason"]>;
   case_id: string;
   vin: string;
   asset_id: string;
@@ -315,7 +323,7 @@ export interface ResponseState {
   bug_reports: BugReport[];
   users: User[];
   metrics: ResponseMetrics;
-  planner: "claude" | "playbook"; // which planner is active
+  planner: "playbook"; // which planner is active
   fleet_source?: FleetSource;
   fw_allowlist?: string[]; // signed firmware for the active fleet (UI "stale" marker)
   scorecard?: Scorecard; // present when the fleet carries an answer key
@@ -352,8 +360,7 @@ export interface ResponseEngine {
   approve(caseId: string, stepId: string, user: User): Promise<GateResult>;
   reject(caseId: string, stepId: string, user: User, reason: string): Promise<void>;
   completeVisit(visitId: string, user: User, outcome: VisitOutcome): Promise<void>;
-  /** Engineer only. Allowed from "Engineer review" or "Escalated L0" once made safe. */
+  resume(caseId: string, user: User): Promise<void>;
   closeCase(caseId: string, user: User, note: string): Promise<void>;
-  plantFault(vin: string, fault: PlantableFault): Promise<void>;
   reset(): Promise<void>;
 }

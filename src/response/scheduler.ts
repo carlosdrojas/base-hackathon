@@ -4,17 +4,29 @@
 import type { RcaCase, RootCause, ScheduledVisit, User } from "./types.js";
 import type { FleetSeed } from "./seed.js";
 
-const CHECKLISTS: Record<RootCause, string[]> = {
-  fw_soft_fault_reboot_candidate: ["Confirm WDT reset-loop code on the display", "Power-cycle the inverter", "Confirm fault clears after boot", "Note firmware version"],
-  fw_version_mismatch: ["Read firmware version on the unit", "Do not flash firmware locally", "Confirm comms so an engineer-approved OTA can run", "Note any other active codes"],
-  can_link_unreliable: ["Photo the CAN connector before touching it", "Reseat the CAN connector", "Check cable for damage or strain", "Confirm link stable for 10 minutes", "Photo after reseat"],
-  install_commissioning_incomplete: ["Photo the install", "Complete the commissioning steps", "Verify settings against the install record", "Confirm the unit reports online"],
-  install_wiring_or_sense_error: ["Photo CT placement and wiring", "Check CT orientation and polarity", "Correct wiring or sense leads", "Confirm readings match the meter", "Photo after correction"],
-  grid_or_home_side_condition: ["Measure grid voltage and frequency at the panel", "Inspect home-side wiring and loads", "Explain findings to the customer", "Clear the fault on the unit"],
-  thermal_or_safety_event: ["Follow the safety procedure; engineer on the line", "Isolate the unit", "Photo the unit and surroundings", "Confirm the unit is made safe", "Prepare for HQ recovery"],
-  true_hardware_defect: ["Confirm the power-stage fault code", "Run the on-site hardware check", "Photo the unit label and fault", "Record whether HQ recovery is needed"],
-  no_fault_found: ["Check the unit's fault history", "Inspect for visible issues", "Clear the latched fault", "Confirm normal operation"],
-  unknown: ["Photo the unit and install", "Record all active fault codes", "Check CAN and CT connections", "Call engineering with findings"],
+import type { Problem } from "./problem.js";
+
+type Kit = [bring: string, ...checks: string[]];
+const link: Kit = ["Data cable, spare connector and link tester", "Check connector and cable", "Reseat the connector", "Test for lost messages"];
+const heat: Kit = ["Temperature probe, protective equipment and isolation kit", "Isolate the battery", "Check for heat damage", "Measure the temperature independently"];
+const kits: Partial<Record<Problem, Kit>> = {
+  heatFirmware: heat, alarm: heat,
+  hotModule: ["Thermal camera, meter and isolation kit", "Isolate the battery", "Compare all three modules", "Check the hot module for damage"],
+  unevenCells: ["Temperature probes, pack tester and isolation kit", "Isolate the battery", "Measure cell temperatures", "Check the pack for damage"],
+  missingFans: ["Two fans, mounting kit and wiring harness", "Isolate the battery", "Check the fan mounts and fit the fans", "Test both fans"],
+  fanPower: ["Fan harness, spare plug and meter", "Isolate the battery", "Check power and reseat the plug", "Test both fans"],
+  stalledFan: ["Replacement fans, mounting kit and meter", "Isolate the battery", "Check for obstructions and replace stalled fans", "Verify speed and current"],
+  sensor: ["Temperature probe and spare heat sink sensor", "Isolate the battery", "Check the temperature independently", "Replace the sensor if needed"],
+  intake: ["Clearance gauge and airflow meter", "Check the intake", "Clear obstructions", "Measure airflow"],
+  polarity: ["Clamp meter and spare current sensor", "Check the sensor direction", "Correct its orientation", "Compare the reading with the meter"],
+  setup: ["Installation checklist and setup tool", "Inspect the installation", "Complete setup", "Verify settings against the record"],
+  offline: ["Spare network cable and gateway tester", "Check gateway power", "Test the cable and restart the gateway", "Check for fresh readings"],
+  linkOff: link, drops: link,
+  persistent: ["Meter, test leads and isolation kit", "Isolate the battery", "Check the power electronics", "Record the fault"],
+};
+const followUps: Partial<Record<NonNullable<RcaCase["followUp"]>, Kit>> = {
+  wiring: ["Meter, wiring harness and spare connectors", "Isolate the battery", "Check and repair wiring", "Test connections"],
+  cooling: ["Spare fans, probe and airflow meter", "Isolate the battery", "Inspect cooling and airflow", "Test the fans and sensor"],
 };
 
 const PHOTO_CAUSES = new Set<RootCause>(["can_link_unreliable", "install_commissioning_incomplete", "install_wiring_or_sense_error"]);
@@ -67,12 +79,17 @@ export function scheduleVisit(a: ScheduleArgs): ScheduledVisit {
       slot_start: slot.start,
       slot_end: slot.end,
       brief: `Recover ${c.vin} (${c.asset_id}) from ${c.site} to Base HQ. Replacement approved by ops and engineering after ${cause.replace(/_/g, " ")}.`,
+      bring: "Replacement unit and isolation kit",
       checklist: ["Bring a replacement unit on allow-listed firmware", "Confirm the unit is isolated before removal", "Photo the unit before and after swap", "Confirm the replacement reports online"],
       photos_required: false,
       state: "scheduled",
     };
   }
   const assignee = pickTechnician(cause, a.seed);
+  const [bring, ...checklist] = (c.followUp && followUps[c.followUp]) ?? kits[c.hypothesis?.problem ?? "unclear"] ??
+    ["Meter, test leads and service tool", "Inspect the unit", "Record active faults", "Check the readings with engineering"];
+  const photos = a.photosRequired || photosRequiredFor(cause);
+  if (photos) checklist.push("Attach inspection photos (simulated)");
   const failed = c.gameplan?.steps.filter((s) => s.state === "failed").map((s) => s.action) ?? [];
   const tried = failed.length ? ` Remote ${failed.join(", ")} did not clear it.` : "";
   return {
@@ -84,8 +101,8 @@ export function scheduleVisit(a: ScheduleArgs): ScheduledVisit {
     slot_start: slot.start,
     slot_end: slot.end,
     brief: `${c.vin} at ${c.site} is faulted; working hypothesis ${cause.replace(/_/g, " ")} (confidence ${(c.hypothesis?.confidence ?? 0).toFixed(2)}).${tried}${a.withEngineer ? " Engineer joins by phone." : ""}`,
-    checklist: CHECKLISTS[cause],
-    photos_required: a.photosRequired ?? photosRequiredFor(cause),
+    checklist, bring,
+    photos_required: photos,
     state: "scheduled",
   };
 }

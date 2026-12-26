@@ -1,16 +1,18 @@
+import { findings, reasons } from "./types.js";
+import { CATALOG } from "./catalog.js";
 // Response engine (design doc §3, §7–§10). Ties together diagnosis, planner, gate, runner,
 // verifier, scheduler, bug reports and the case store behind the ResponseEngine interface.
 // Codes only against FleetGateway; never reads UnitState except for the (labeled) metric of
 // unnecessary pulls, which needs the true fault.
 
 import { CaseStore } from "./case-store.js";
-import { findBugGroups, writeBugReport } from "./bug-report.js";
+import { findBugGroups, templateReport } from "./bug-report.js";
 import { gate, isSafetyCase, type GateContext } from "./policy-gate.js";
-import { defaultClaudeCaller, Planner, type ClaudeCaller, type PlanResult } from "./planner.js";
+import { Planner, type PlanResult } from "./planner.js";
 import { isDeviceStep, runDeviceStep } from "./runner.js";
 import { scheduleVisit } from "./scheduler.js";
 import { computeScorecard } from "./scorecard.js";
-import { loadSeed, type FleetSeed } from "./seed.js";
+import { type FleetSeed } from "./seed.js";
 import { verify, type Verdict } from "./verifier.js";
 import type {
   FleetSource,
@@ -21,7 +23,6 @@ import type {
   GateResult,
   HypothesisSource,
   PlannedStep,
-  PlantableFault,
   RcaCase,
   ResponseEngine,
   ResponseMetrics,
@@ -31,15 +32,12 @@ import type {
 } from "./types.js";
 
 export interface EngineOptions {
-  runtimeDir: string;
   /** Which fleet this engine runs on; echoed in state for the UI. */
   fleetSource?: FleetSource;
-  /** "auto" = Claude when ANTHROPIC_API_KEY is set, else playbook. */
-  planner: "auto" | "playbook";
-  seed?: FleetSeed;
+
+  seed: FleetSeed;
   clock?: () => Date;
-  /** Test seam: replaces the Anthropic client call. Only used when the Claude planner is active. */
-  claudeCaller?: ClaudeCaller;
+
 }
 
 const PENDING = new Set<PlannedStep["state"]>(["planned", "awaiting_approval", "approved"]);
@@ -53,7 +51,6 @@ export class DefaultResponseEngine implements ResponseEngine {
   private readonly clock: () => Date;
   private readonly fleetSource?: FleetSource;
   private readonly planner: Planner;
-  private readonly claude?: ClaudeCaller;
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -61,13 +58,11 @@ export class DefaultResponseEngine implements ResponseEngine {
     private readonly hypotheses: HypothesisSource,
     options: EngineOptions,
   ) {
-    this.seed = options.seed ?? loadSeed();
+    this.seed = options.seed;
     this.clock = options.clock ?? (() => new Date());
     this.fleetSource = options.fleetSource;
-    this.store = new CaseStore(options.runtimeDir, this.clock);
-    const useClaude = options.planner === "auto" && !!process.env.ANTHROPIC_API_KEY;
-    this.claude = useClaude ? (options.claudeCaller ?? defaultClaudeCaller()) : undefined;
-    this.planner = new Planner(useClaude ? "claude" : "playbook", this.claude);
+    this.store = new CaseStore(this.clock);
+    this.planner = new Planner();
   }
 
   // -------------------------------------------------------------------------
@@ -105,7 +100,6 @@ export class DefaultResponseEngine implements ResponseEngine {
         opened.push(await this.openCase(status.vin, "fault_flag"));
       }
       await this.checkBugReports();
-      this.store.save();
       return opened;
     });
   }
@@ -116,15 +110,15 @@ export class DefaultResponseEngine implements ResponseEngine {
         if (c.status !== "Closed") await this.advance(c, true);
       }
       await this.checkBugReports();
-      this.store.save();
     });
   }
 
-  approve(caseId: string, stepId: string, user: User): Promise<GateResult> {
+  approve(caseId: string, stepId: string, user: User, simulated = false): Promise<GateResult> {
     return this.exclusive(async () => {
       const actor = this.resolveUser(user);
       const c = this.store.getCase(caseId);
       const step = this.findStep(c, stepId);
+      if (c.hold) return { kind: "deny", reason: "Held for engineering." } as GateResult;
       if (step.state !== "awaiting_approval") {
         return { kind: "deny", reason: `Step is ${step.state}, not awaiting approval.` } as GateResult;
       }
@@ -135,11 +129,10 @@ export class DefaultResponseEngine implements ResponseEngine {
           action: step.action,
           reason: g.reason,
         });
-        this.store.save();
         return g;
       }
-      step.approvals.push({ user: actor, ts: this.store.now() });
-      this.store.event(c, "approved", actor, `${actor.name} (${actor.role}) approved ${step.action}`, { step_id: step.step_id });
+      step.approvals.push({ user: actor, ts: this.store.now(), simulated });
+      this.store.event(c, "approved", actor, `${actor.name} (${actor.role}) approved ${step.action}`, { step_id: step.step_id, simulated, action: step.action });
       if (g.kind === "allow") {
         step.state = "approved";
         await this.advance(c, true);
@@ -150,7 +143,6 @@ export class DefaultResponseEngine implements ResponseEngine {
         });
       }
       await this.checkBugReports();
-      this.store.save();
       return g;
     });
   }
@@ -163,12 +155,29 @@ export class DefaultResponseEngine implements ResponseEngine {
       }
       const c = this.store.getCase(caseId);
       const step = this.findStep(c, stepId);
-      if (!PENDING.has(step.state)) throw new EngineError(`step is ${step.state}; cannot reject`);
-      step.state = "rejected";
+      if (step.state !== "awaiting_approval" || c.hold || !reason.trim()) throw new EngineError("Choose an active step and give a reason.");
+      c.hold = {actor, reason, step: stepId};
       this.store.event(c, "rejected", actor, `${actor.name} rejected ${step.action}: ${reason}`, { step_id: step.step_id, reason });
-      await this.advance(c, true);
-      this.store.save();
     });
+  }
+
+  resume(caseId: string, user: User): Promise<void> {
+    return this.exclusive(async () => {
+      const c = this.store.getCase(caseId);
+      const actor = this.resolveUser(user);
+      if (!c.hold || actor.role !== "engineer") throw new EngineError("Only engineering can resume a held case.");
+      this.store.event(c, "resumed", actor, `${actor.name} resumed the case.`, {step_id: c.hold.step});
+      delete c.hold;
+      await this.advance(c, true);
+    });
+  }
+
+  // The same policy check powers the lock explanations without creating fake attempts.
+  check(c: RcaCase, action: "reboot" | "hq_recovery" | "ota_to_allowlisted", user?: User): GateResult {
+    const entry = CATALOG[action];
+    return gate({action, level: entry.level, requires: entry.requires, step_id: "", state: "planned",
+      params: {target_fw: this.seed.fw_allowlist[0]}, expected_effect: "", rationale: "", approvals: []},
+      this.ctx(c), [], user);
   }
 
   completeVisit(visitId: string, user: User, outcome: VisitOutcome): Promise<void> {
@@ -180,16 +189,21 @@ export class DefaultResponseEngine implements ResponseEngine {
       if (outcome.completed && visit.photos_required && !outcome.photos_attached) {
         throw new EngineError("Photos are required for this visit before it can be completed.");
       }
-      if (!outcome.completed && !outcome.incomplete_reason) {
+      if (!outcome.completed && (!outcome.incomplete_reason || !reasons.includes(outcome.incomplete_reason))) {
         throw new EngineError("An incomplete visit needs an incomplete_reason.");
       }
       const c = this.store.getCase(visit.case_id);
       const step = c.gameplan?.steps.find((s) => s.state === "running" && s.params.visit_id === visitId);
       if (!step) throw new EngineError(`no running step for visit ${visitId}`);
-      visit.outcome = outcome;
+      if (outcome.finding && (!findings.includes(outcome.finding) || !outcome.completed || outcome.fixed ||
+          !outcome.notes?.trim() || visit.kind !== "tech_visit")) throw new EngineError("Describe what you found.");
+      if (visit.kind === "hq_recovery" && gate(step, this.ctx(c), step.approvals).kind !== "allow")
+        throw new EngineError("This return is not approved.");
+      visit.outcome = {...outcome};
 
       if (!outcome.completed) {
         visit.state = "incomplete";
+        c.followUp = outcome.incomplete_reason;
         const result = this.gateway.techVisit(c.vin, outcome);
         step.result = result;
         step.state = "failed";
@@ -203,16 +217,16 @@ export class DefaultResponseEngine implements ResponseEngine {
         // A bounce: queue the same kind of visit again (needs approval again).
         this.insertAfter(c, step, this.copyStep(c, step, `Re-schedule after incomplete visit (${outcome.incomplete_reason}).`));
         await this.advance(c, true);
-        this.store.save();
         return;
       }
 
       visit.state = "completed";
       let result: ActionResult;
       if (visit.kind === "hq_recovery") {
-        const truth = this.gateway.getUnitState(c.vin).fault;
+        const unit = this.gateway.getUnitState(c.vin);
+        const truth = unit.fault;
         result = this.gateway.apply(c.vin, "hq_recovery");
-        const justified = truth === "true_hardware_defect" || truth === "thermal_or_safety_event";
+        const justified = unit.answer_key ? !unit.answer_key.do_not_return_hardware : truth === "true_hardware_defect" || truth === "thermal_or_safety_event";
         if (justified) c.outcome = "pulled_justified";
         else this.store.data.unnecessary_pulls++;
       } else {
@@ -222,13 +236,33 @@ export class DefaultResponseEngine implements ResponseEngine {
       this.store.event(c, "visit_completed", actor, `${actor.name} completed ${visit.visit_id}: ${result.detail}`, {
         visit_id: visit.visit_id,
         outcome: result.outcome,
+        simulated: outcome.simulated,
         photos_attached: outcome.photos_attached,
         notes: outcome.notes,
       });
-      this.handleVerdict(c, step, result, verify(this.gateway, result), actor);
+      const verdict = verify(this.gateway, result);
+      this.handleVerdict(c, step, result, verdict, actor);
+      if (visit.kind === "tech_visit" && (verdict === "made_safe" || verdict === "fail")) {
+        // Only an explicit confirmation or an actual simulated inspection can
+        // unlock recovery. A failed repair is not confirmation.
+        if (outcome.fixed || (outcome.finding && outcome.finding !== "hardware")) {
+          c.followUp = outcome.finding === "hardware" ? "recheck" : outcome.finding ?? "recheck";
+          this.insertAfter(c, step, this.copyStep(c, step, "Inspect the unresolved fault with engineering."));
+        } else {
+          visit.outcome.finding = "hardware";
+          delete c.followUp;
+          if (!c.gameplan!.steps.some(s => s.action === "hq_recovery" && PENDING.has(s.state))) {
+            const entry = CATALOG.hq_recovery;
+            this.insertAfter(c, step, {
+              step_id: this.store.newStepId(c.case_id), action: "hq_recovery", state: "planned",
+              level: entry.level, requires: entry.requires, approvals: [], params: {},
+              rationale: "Hardware failure reported on site.", expected_effect: "Replace the unit.",
+            });
+          }
+        }
+      }
       await this.advance(c, true);
       await this.checkBugReports();
-      this.store.save();
     });
   }
 
@@ -237,19 +271,12 @@ export class DefaultResponseEngine implements ResponseEngine {
       const actor = this.resolveUser(user);
       if (actor.role !== "engineer") throw new EngineError("Only an engineer can close a case.");
       const c = this.store.getCase(caseId);
-      const safeOrReplaced = c.outcome === "l0_made_safe" || c.outcome === "pulled_justified" || !this.gateway.getStatus(c.vin).faulted;
+      const safeOrReplaced = !this.gateway.getStatus(c.vin).faulted;
       const ok = c.status === "Engineer review" || (c.status === "Escalated L0" && safeOrReplaced);
       if (!ok) throw new EngineError(`Case is ${c.status}; it can be closed from Engineer review, or from Escalated L0 once made safe.`);
       for (const s of c.gameplan?.steps ?? []) if (PENDING.has(s.state)) s.state = "skipped";
       this.store.event(c, "closed", actor, `${actor.name} closed the case: ${note}`, { note });
       this.store.setStatus(c, "Closed", actor);
-      this.store.save();
-    });
-  }
-
-  plantFault(vin: string, fault: PlantableFault): Promise<void> {
-    return this.exclusive(async () => {
-      this.gateway.plantFault(vin, fault);
     });
   }
 
@@ -266,12 +293,11 @@ export class DefaultResponseEngine implements ResponseEngine {
 
   private async openCase(vin: string, trigger: RcaCase["trigger"]): Promise<RcaCase> {
     const status = this.gateway.getStatus(vin);
-    const unit = this.gateway.getUnitState(vin); // display fields only (site); fault is not read here
     const c: RcaCase = {
       case_id: this.store.newCaseId(),
       vin,
       asset_id: status.asset_id,
-      site: unit.site,
+      site: status.site ?? "",
       fw_version: status.fw_version,
       trigger,
       opened_at: this.store.now(),
@@ -307,7 +333,6 @@ export class DefaultResponseEngine implements ResponseEngine {
       level: g.level,
       summary: g.summary,
       steps: g.steps.map((s) => s.step_id),
-      ...(r.fallbackReason ? { claude_fallback: r.fallbackReason } : {}),
     });
     for (const d of r.denials) {
       this.store.event(c, "gate_denied", "system", `Gate denied ${d.step.action}: ${d.reason}`, {
@@ -343,7 +368,7 @@ export class DefaultResponseEngine implements ResponseEngine {
    */
   private async advance(c: RcaCase, run: boolean): Promise<void> {
     for (let guard = 0; guard < 50; guard++) {
-      if (c.status === "Closed" || c.status === "Engineer review" || !c.gameplan) return;
+      if (c.hold || c.status === "Closed" || c.status === "Engineer review" || !c.gameplan) return;
       const steps = c.gameplan.steps;
       if (steps.some((s) => s.state === "running")) return; // waiting on a visit
       const step = steps.find((s) => PENDING.has(s.state));
@@ -388,7 +413,7 @@ export class DefaultResponseEngine implements ResponseEngine {
         seed: this.seed,
         now: this.clock(),
         photosRequired: step.params.photos_required === "true" || remoteFailed ? true : undefined,
-        withEngineer: step.params.with_engineer === "true",
+        withEngineer: step.params.with_engineer === "true" || !!c.followUp,
       });
       this.store.data.visits.push(visit);
       c.visits.push(visit.visit_id);
@@ -451,7 +476,7 @@ export class DefaultResponseEngine implements ResponseEngine {
       case "made_safe":
         step.state = "done";
         c.outcome = "l0_made_safe";
-        this.store.event(c, "verify_fail", "system", "Unit made safe on site; fault remains. HQ recovery unlocked.", { step_id: step.step_id });
+        this.store.event(c, "verify_fail", "system", "Unit made safe on site. Fault remains.", { step_id: step.step_id });
         return;
       case "interlock":
         step.state = "failed";
@@ -489,7 +514,7 @@ export class DefaultResponseEngine implements ResponseEngine {
 
   private async checkBugReports(): Promise<void> {
     for (const g of findBugGroups(this.store.data.cases, this.store.data.bug_reports)) {
-      const report = await writeBugReport(g, this.seed.fw_allowlist, this.store.newBugId(), this.store.now(), this.claude);
+      const report = await templateReport(g, this.seed.fw_allowlist, this.store.newBugId(), this.store.now());
       this.store.data.bug_reports.push(report);
       for (const c of g.cases) {
         this.store.event(c, "bug_report_linked", "agent", `Linked to ${report.report_id}: ${report.title}`, { report_id: report.report_id });
@@ -519,7 +544,7 @@ export class DefaultResponseEngine implements ResponseEngine {
   private onSiteConfirmed(c: RcaCase): boolean {
     return (c.gameplan?.steps ?? []).some(
       (s) => s.result?.action === "tech_visit" && (s.result.outcome === "no_change" || s.result.outcome === "made_safe") &&
-        this.store.data.visits.some((v) => v.visit_id === s.params.visit_id && v.state === "completed"),
+        this.store.data.visits.some((v) => v.visit_id === s.params.visit_id && v.state === "completed" && v.kind === "tech_visit" && v.outcome?.finding === "hardware"),
     );
   }
 

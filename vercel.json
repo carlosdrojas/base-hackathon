@@ -1,0 +1,6 @@
+{
+  "outputDirectory": "dist/site",
+  "redirects": [
+    { "source": "/:old(login|fleet|case|technician|response)", "destination": "/", "permanent": false }
+  ]
+}

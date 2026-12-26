@@ -1,8 +1,5 @@
 // Fake fleet: MOCKED simulated inverters behind the FleetGateway contract.
 // Behavior is the §4 response table in docs/field-rca/response-agent.md. No Base production APIs.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 import type {
   ActionResult,
   ActionType,
@@ -14,7 +11,6 @@ import type {
   VisitOutcome,
 } from "../response/types.js";
 import { FAULT_CODES, PLANTABLE_FAULTS, faultCodes } from "./fault-codes.js";
-import { SCENARIOS } from "./core-pack.js";
 
 // Shape of data/sim-fleet.seed.json (not in types.ts; flagged for integration).
 export interface SimSeed {
@@ -27,21 +23,6 @@ export interface SimSeed {
   units: UnitState[];
 }
 
-export interface FleetSimOptions {
-  seedPath?: string;
-  /** In-memory seed (e.g. the Core telemetry pack); takes precedence over seedPath. */
-  seed?: SimSeed;
-  runtimePath?: string;
-  /** Seeded reboot flakiness (§4). Defaults to env SIM_FLAKY=1. */
-  flaky?: boolean;
-  /** Clock override for tests. */
-  now?: () => Date;
-}
-
-// src/sim/ and dist/sim/ are both two levels below the repo root.
-export const DEFAULT_SEED_PATH = fileURLToPath(new URL("../../data/sim-fleet.seed.json", import.meta.url));
-export const DEFAULT_RUNTIME_PATH = fileURLToPath(new URL("../../data/runtime/sim-fleet.json", import.meta.url));
-
 type Outcome = ActionResult["outcome"];
 
 const READ_ONLY: ActionType[] = ["request_log_dump", "can_health_query"];
@@ -49,25 +30,16 @@ const NON_DEVICE: ActionType[] = ["dispatch_tech", "engineer_bug_report"];
 const JUSTIFIED_PULL: (PlantableFault | null)[] = ["true_hardware_defect", "thermal_or_safety_event"];
 
 export class FleetSim implements FleetGateway {
-  readonly seedPath: string;
-  readonly runtimePath: string;
   readonly flaky: boolean;
   private readonly now: () => Date;
   private data: SimSeed;
-  private readonly seedData?: SimSeed;
+  private readonly seedData: SimSeed;
 
-  constructor(opts: FleetSimOptions = {}) {
-    this.seedPath = opts.seedPath ?? DEFAULT_SEED_PATH;
-    this.runtimePath = opts.runtimePath ?? DEFAULT_RUNTIME_PATH;
-    this.flaky = opts.flaky ?? process.env.SIM_FLAKY === "1";
+  constructor(opts: { seed: SimSeed; flaky?: boolean; now?: () => Date }) {
+    this.flaky = opts.flaky ?? false;
     this.now = opts.now ?? (() => new Date());
-    this.seedData = opts.seed ? structuredClone(opts.seed) : undefined;
-    if (existsSync(this.runtimePath)) {
-      this.data = JSON.parse(readFileSync(this.runtimePath, "utf8")) as SimSeed;
-    } else {
-      this.data = this.readSeed();
-      this.persist();
-    }
+    this.seedData = opts.seed;
+    this.data = structuredClone(opts.seed);
   }
 
   // ---- read side ---------------------------------------------------------
@@ -109,7 +81,7 @@ export class FleetSim implements FleetGateway {
       outcome = "info_only";
       detail = `${action} is not a device command; no change to the unit`;
     } else if (action === "monitor") {
-      const spec = scenarioOf(u);
+      const spec = u.behavior;
       if (fault && spec?.monitor) {
         this.clearFault(u);
         outcome = "cleared";
@@ -141,10 +113,15 @@ export class FleetSim implements FleetGateway {
     let outcome: Outcome;
     let detail: string;
 
-    const spec = scenarioOf(u);
+    const spec = u.behavior;
     if (!visit.completed) {
       outcome = "no_change";
       detail = `Visit incomplete${visit.incomplete_reason ? ` (${visit.incomplete_reason})` : ""}; unit unchanged`;
+    } else if (visit.finding) {
+      // A diagnostic visit changes the work order, never repairs the device.
+      outcome = visit.finding === "hardware" && fault === "thermal_or_safety_event" ? "made_safe" : "no_change";
+      if (outcome === "made_safe") u.online = false;
+      detail = `Technician reported ${visit.finding}: ${visit.notes}`;
     } else if (fault && spec?.tech) {
       outcome = spec.tech.outcome;
       detail = spec.tech.detail;
@@ -215,26 +192,24 @@ export class FleetSim implements FleetGateway {
     u.fault_time = this.now().toISOString();
     u.online = true;
     // A planted fault replaces the pack's scenario: generic §4 behavior and codes apply.
-    delete u.scenario;
+    delete u.behavior;
     u.fault_codes = [];
     if (u.answer_key) u.answer_key = { ...u.answer_key, recommended_action: "planted", expect: "none" };
-    this.persist();
   }
 
   reset(): void {
-    this.data = this.readSeed();
-    this.persist();
+    this.data = structuredClone(this.seedData);
   }
 
   // ---- internals ---------------------------------------------------------
 
   private reboot(u: UnitState): { outcome: Outcome; detail: string } {
-    if (u.fault === "thermal_or_safety_event") {
+    if (u.fault === "thermal_or_safety_event" || u.fault && u.fault_codes?.includes("CORE OVER_TEMP")) {
       return { outcome: "refused_interlock", detail: "Device refused reboot: safety interlock (INV-F900) active" };
     }
     const firstTry = !u.action_history.some((r) => r.action === "reboot");
     this.boot(u, "reboot_cmd");
-    const spec = scenarioOf(u);
+    const spec = u.behavior;
     if (u.fault && spec?.reboot) {
       this.clearFault(u);
       return { outcome: "cleared", detail: `Rebooted; ${spec.reboot}` };
@@ -262,7 +237,7 @@ export class FleetSim implements FleetGateway {
     if (!target || !this.data.fw_allowlist.includes(target)) {
       throw new Error(`FleetSim: OTA target_fw ${target ?? "(missing)"} is not on the allow-list`);
     }
-    if (u.fault === "thermal_or_safety_event") {
+    if (u.fault === "thermal_or_safety_event" || u.fault && u.fault_codes?.includes("CORE OVER_TEMP")) {
       return { outcome: "refused_interlock", detail: "Device refused OTA: safety interlock (INV-F900) active" };
     }
     const from = u.fw_version;
@@ -310,7 +285,6 @@ export class FleetSim implements FleetGateway {
 
   private record(u: UnitState, action: ActionType | "tech_visit", outcome: Outcome, detail: string): ActionResult {
     u.action_history.push({ action, ts: this.now().toISOString(), result: outcome });
-    this.persist();
     return { vin: u.vin, action, outcome, detail, status_after: this.toStatus(u) };
   }
 
@@ -335,22 +309,6 @@ export class FleetSim implements FleetGateway {
     return u;
   }
 
-  private readSeed(): SimSeed {
-    if (this.seedData) return structuredClone(this.seedData);
-    return JSON.parse(readFileSync(this.seedPath, "utf8")) as SimSeed;
-  }
-
-  private persist(): void {
-    mkdirSync(dirname(this.runtimePath), { recursive: true });
-    const tmp = `${this.runtimePath}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.data, null, 2) + "\n");
-    renameSync(tmp, this.runtimePath);
-  }
-}
-
-/** Scenario behavior for Core-pack units; undefined on the demo fleet or after a planted fault. */
-function scenarioOf(u: UnitState) {
-  return u.scenario ? SCENARIOS[u.scenario] : undefined;
 }
 
 function readOnlyDetail(action: ActionType, fault: PlantableFault | null): string {

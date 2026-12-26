@@ -1,8 +1,3 @@
-// Case store (design doc §3). Holds cases, visits, bug reports and id counters; persists to
-// <runtimeDir>/response-cases.json after every mutation.
-
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import type { BugReport, CaseEvent, CaseStatus, RcaCase, ScheduledVisit } from "./types.js";
 
 export interface StoreData {
@@ -18,28 +13,16 @@ function empty(): StoreData {
 }
 
 export class CaseStore {
-  readonly file: string;
-  data: StoreData;
+  data = empty();
 
-  constructor(runtimeDir: string, private readonly clock: () => Date = () => new Date()) {
-    mkdirSync(runtimeDir, { recursive: true });
-    this.file = join(runtimeDir, "response-cases.json");
-    this.data = existsSync(this.file) ? { ...empty(), ...(JSON.parse(readFileSync(this.file, "utf8")) as StoreData) } : empty();
-  }
+  constructor(private readonly clock: () => Date) {}
 
   now(): string {
     return this.clock().toISOString();
   }
 
-  save(): void {
-    const tmp = `${this.file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.data, null, 2));
-    renameSync(tmp, this.file);
-  }
-
   reset(): void {
     this.data = empty();
-    this.save();
   }
 
   private next(kind: keyof StoreData["seq"]): number {

@@ -30,7 +30,6 @@ export function computeScorecard(
     if (pulled && key.do_not_return_hardware) card.wrong_pulls++;
     if (!RESOLVED.has(c.status) && !pulled) {
       card.pending++;
-      card.per_case[c.case_id] = { ...base, verdict: "pending", note: "not resolved yet" };
       continue;
     }
 

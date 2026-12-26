@@ -1,14 +1,5 @@
-// Engineer bug reports (design doc §9). When ≥3 cases share (fw_version, root_cause), document it
-// for engineering. Claude writes the prose when a key is present, otherwise a template. The
-// recommendation is always computed here: at most an OTA to an allow-listed version. Never a patch.
-
-import Anthropic from "@anthropic-ai/sdk";
-import { z } from "zod";
 import type { BugReport, RcaCase, RootCause } from "./types.js";
-import type { ClaudeCaller } from "./planner.js";
 
-export const BUG_REPORT_MODEL = "claude-sonnet-5";
-export const BUG_REPORT_TIMEOUT_MS = 8000;
 export const BUG_GROUP_MIN = 3;
 
 export interface BugGroup {
@@ -93,75 +84,4 @@ export function templateReport(g: BugGroup, allowlist: string[], reportId: strin
     source: "template",
     created_at: now,
   };
-}
-
-const REPORT_TOOL: Anthropic.Tool = {
-  name: "write_bug_report",
-  description: "Write an engineering bug report for a cluster of field faults.",
-  input_schema: {
-    type: "object",
-    properties: {
-      title: { type: "string", description: "One line." },
-      body_md: { type: "string", description: "Markdown body: summary, evidence per case, suspected mechanism, open questions." },
-    },
-    required: ["title", "body_md"],
-  },
-};
-
-const ReportSchema = z.object({ title: z.string().min(1), body_md: z.string().min(1) });
-
-export async function claudeReport(
-  g: BugGroup,
-  allowlist: string[],
-  reportId: string,
-  now: string,
-  call: ClaudeCaller,
-): Promise<BugReport> {
-  const base = templateReport(g, allowlist, reportId, now);
-  const response = await call(
-    {
-      model: BUG_REPORT_MODEL,
-      max_tokens: 4096,
-      thinking: { type: "disabled" },
-      system:
-        "You write concise engineering bug reports about clusters of residential inverter faults in a simulated fleet (MOCKED data). " +
-        "Base engineers own firmware: never propose code, patches, or firmware changes. State that the data is mocked. Call write_bug_report once.",
-      tools: [REPORT_TOOL],
-      tool_choice: { type: "tool", name: REPORT_TOOL.name },
-      messages: [
-        {
-          role: "user",
-          content: `Cluster: fw ${g.fw_version}, root cause ${g.root_cause}, ${g.cases.length} cases.\nAllow-listed firmware: ${allowlist.join(", ")}\n\nEvidence:\n${evidenceLines(g).join("\n")}\n\nThe recommendation section is fixed and will be appended verbatim: "${base.recommendation}"`,
-        },
-      ],
-    },
-    { timeout: BUG_REPORT_TIMEOUT_MS, maxRetries: 0 },
-  );
-  if (response.stop_reason === "refusal") throw new Error("model refused");
-  const block = response.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
-  if (!block) throw new Error("model returned no write_bug_report call");
-  const out = ReportSchema.parse(block.input);
-  return {
-    ...base,
-    title: out.title,
-    body_md: `${out.body_md}\n\n## Recommendation\n${base.recommendation}`,
-    source: "claude",
-  };
-}
-
-export async function writeBugReport(
-  g: BugGroup,
-  allowlist: string[],
-  reportId: string,
-  now: string,
-  call?: ClaudeCaller,
-): Promise<BugReport> {
-  if (call) {
-    try {
-      return await claudeReport(g, allowlist, reportId, now, call);
-    } catch {
-      // fall through to the template
-    }
-  }
-  return templateReport(g, allowlist, reportId, now);
 }
