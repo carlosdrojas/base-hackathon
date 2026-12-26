@@ -10,14 +10,16 @@ ARCA shows the readings, proposes the next safe step and checks whether the faul
 
 ## Try it
 
-Use Node.js 22 or newer. The site needs no account, credentials or external services.
+**[Open the live site](https://arca-battery.vercel.app)**. It needs no account, and each browser keeps its own progress.
+
+To run it yourself, use Node.js 22 or newer. The site needs no account, credentials or external services.
 
 ```bash
 npm ci
 npm run dashboard
 ```
 
-Open [localhost:4173](http://localhost:4173). Each browser profile keeps its own progress. **Start over** clears that run.
+Open [localhost:4173](http://localhost:4173). **Start over** clears your run.
 
 - Open **Overheating, no fans fitted**. Inspect one home or schedule visits for all six. Switch to **Technician** to see what to bring and what to check.
 - Try **Keeps restarting** for a remote fix. Open **One power module overheating** to see why a restart is blocked.
