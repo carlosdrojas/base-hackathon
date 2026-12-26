@@ -106,7 +106,7 @@ function visitForm(v: ScheduledVisit) {
   return `<h3>What to do</h3><p><b>What to bring</b><br>${v.bring}.</p>
     <div class="chk">${v.checklist.map((t) => `<label><input type="checkbox" data-check>${t}</label>`).join("")}</div>
     <div class="acts"><button class="btn" data-fixed disabled>Fixed</button><span id="hint" class="where">Check each item to report a fix</span>
-    <button class="btn2" data-changed>Found something else</button><button class="txt" data-incomplete>Couldn't finish</button></div><p class="note">To report failed hardware, choose “Found something else”.</p>`;
+    <button class="btn2" data-failed>Hardware has failed</button><button class="btn2" data-changed>Found something else</button><button class="txt" data-incomplete>Couldn't finish</button></div>`;
 }
 
 function recommendation(

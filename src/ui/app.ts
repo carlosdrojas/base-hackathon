@@ -174,7 +174,9 @@ function patterns(all: RcaCase[][]) {
           : p === "stalledFan"
             ? `${g.length} batteries had fans drawing high current but barely turning. Check the fans for a common cause.`
             : "";
-    return line ? [`<button data-k="${g[0].case_id}">${line} <span>See ${g.length} homes →</span></button>`] : [];
+    return line
+      ? [`<button data-k="${g[0].case_id}">${line} <span>See ${g.length} homes →</span></button>`]
+      : [];
   });
   $("patterns").innerHTML = links.length ? `<h2>Patterns</h2><div>${links.join("")}</div>` : "";
 }
@@ -211,7 +213,8 @@ function render(focus = false) {
   if (!running) save();
   if (!canSave) $("lede").insertAdjacentHTML("beforeend", " Progress can't be saved in this browser.");
   if (focus && !running) {
-    if (!open && !empty && phone.matches) $("list").querySelector<HTMLElement>("[aria-current=true]")?.focus();
+    if (!open && !empty && phone.matches)
+      $("list").querySelector<HTMLElement>("[aria-current=true]")?.focus();
     else {
       $("case").focus({ preventScroll: true });
       const rect = $("work").getBoundingClientRect();
@@ -237,14 +240,15 @@ async function decide(d: Decision) {
   $("say").textContent = $("case").querySelector(".rec h3")?.textContent ?? "Updated";
 }
 
-function promptFor(kind: "changed" | "incomplete" | "hold" | "reset" | "run") {
+function promptFor(kind: "failed" | "changed" | "incomplete" | "hold" | "reset" | "run") {
   const select = kind === "changed" || kind === "incomplete";
   const photo =
-    kind === "changed" &&
+    (kind === "changed" || kind === "failed") &&
     s.engine
       .getState()
       .visits.some((v) => v.case_id === selected.case_id && v.state === "scheduled" && v.photos_required);
   const [title, submit] = {
+    failed: ["What failed?", "Send report"],
     changed: ["What did you find?", "Send report"],
     incomplete: ["Why couldn't you finish?", "Send report"],
     hold: ["Why decline this step?", "Hold for engineering"],
@@ -257,6 +261,7 @@ function promptFor(kind: "changed" | "incomplete" | "hold" | "reset" | "run") {
       ? `<label>${kind === "changed" ? "Finding" : "Reason"}<select name="choice" required><option value="">Choose one</option>${Object.entries(
           kind === "changed" ? findings : reasons,
         )
+          .filter(([k]) => k !== "hardware")
           .map(([k, t]) => `<option value="${k}">${t}</option>`)
           .join("")}</select></label>`
       : ""
@@ -266,7 +271,7 @@ function promptFor(kind: "changed" | "incomplete" | "hold" | "reset" | "run") {
       ? "<p>This clears your saved decisions and visits.</p>"
       : kind === "run"
         ? "<p>Engineering will resume the holds. All remaining approvals and reports will be simulated.</p>"
-        : `<label>${kind === "hold" ? "Reason" : kind === "changed" ? "Note" : "Note (optional)"}<textarea name="note" maxlength="500" ${kind === "incomplete" ? "" : "required"}></textarea></label>`
+        : `<label>${kind === "hold" ? "Reason" : kind === "incomplete" ? "Note (optional)" : "Note"}<textarea name="note" maxlength="500" ${kind === "incomplete" ? "" : "required"}></textarea></label>`
   }
   ${photo ? '<label><input type="checkbox" required> Attach inspection photos (simulated)</label>' : ""}
   <div class="acts"><button class="btn">${submit}</button><button type="button" class="txt" data-cancel>Cancel</button></div></form>`;
@@ -276,7 +281,7 @@ function promptFor(kind: "changed" | "incomplete" | "hold" | "reset" | "run") {
     const data = new FormData(form),
       note = String(data.get("note") ?? "").trim(),
       choice = String(data.get("choice"));
-    if (!note && (kind === "changed" || kind === "hold")) {
+    if (!note && kind !== "incomplete" && kind !== "reset" && kind !== "run") {
       form.querySelector("textarea")!.focus();
       return;
     }
@@ -292,9 +297,11 @@ function promptFor(kind: "changed" | "incomplete" | "hold" | "reset" | "run") {
       await decide(
         kind === "hold"
           ? { type: "hold", reason: note }
-          : kind === "changed"
-            ? { type: kind, finding: choice as keyof typeof findings, note }
-            : { type: kind, reason: choice as keyof typeof reasons, note },
+          : kind === "failed"
+            ? { type: "changed", finding: "hardware", note }
+            : kind === "changed"
+              ? { type: kind, finding: choice as keyof typeof findings, note }
+              : { type: kind, reason: choice as keyof typeof reasons, note },
       );
     });
   };
@@ -342,9 +349,9 @@ document.addEventListener("change", (e) => {
 });
 $("cells").onkeydown = (e) => {
   const i = s.cases.indexOf(selected);
-  const n = ({ ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: s.cases.length - 1 } as Record<string, number>)[
-    e.key
-  ];
+  const n = (
+    { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: s.cases.length - 1 } as Record<string, number>
+  )[e.key];
   if (n === undefined || busy) return;
   e.preventDefault();
   selected = s.cases[(n + s.cases.length) % s.cases.length];
@@ -365,6 +372,7 @@ document.addEventListener("click", (e) => {
     if ("reset" in d) return promptFor("reset");
     if ("run" in d) return s.cases.some((c) => c.hold) ? promptFor("run") : run();
     if ("hold" in d) return promptFor("hold");
+    if ("failed" in d) return promptFor("failed");
     if ("changed" in d) return promptFor("changed");
     if ("incomplete" in d) return promptFor("incomplete");
     if ("approve" in d) return decide({ type: "approve" });

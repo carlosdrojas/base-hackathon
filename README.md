@@ -21,7 +21,7 @@ Open [localhost:4173](http://localhost:4173). Each browser profile keeps its own
 
 - Open **Overheating, no fans fitted**. Inspect one home or schedule visits for all six. Switch to **Technician** to see what to bring and what to check.
 - Try **Keeps restarting** for a remote fix. Open **One power module overheating** to see why a restart is blocked.
-- If a technician confirms a failure, select **Found something else**, record the finding and add a note. Operations and engineering must approve that return separately. Decline puts the case on hold until engineering resumes it.
+- If a technician confirms a failure, select **Hardware has failed** and add a note. Operations and engineering must approve that return separately. Decline puts the case on hold until engineering resumes it.
 - **Work through all of them** simulates the remaining decisions and visits. If you have holds, ARCA asks before resuming them. Your earlier decisions still count.
 
 ## How it decides

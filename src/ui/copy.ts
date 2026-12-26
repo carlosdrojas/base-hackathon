@@ -58,7 +58,8 @@ export const followUp: Record<NonNullable<RcaCase["followUp"]>, string> = {
   wiring: "Send someone back with a wiring kit to check the new finding.",
   cooling: "Check the cooling system with a spare fan and temperature probe.",
   other: "Review the technician’s note with engineering and schedule a follow-up.",
-  recheck: "The battery still reports the fault after the repair. Send someone back to check it with engineering.",
+  recheck:
+    "The battery still reports the fault after the repair. Send someone back to check it with engineering.",
 };
 
 export function report(o: VisitOutcome) {
@@ -146,7 +147,7 @@ export function describe(problem: Problem, p: Row) {
       return show(
         "air",
         "Its air intake looks blocked",
-        `The heat sink is ${Math.round(+p.t_heatsink_c - +p.t_intake_c)}°C warmer than the incoming air. The battery reports restricted airflow.`,
+        `The air going in is ${Math.round(+p.t_intake_c - +p.t_ambient_c)}°C hotter than the air around the battery. It's probably pulling its own warm exhaust back in.`,
         "Check the space around the intake and clear any obstructions.",
         "Blocked",
       );
