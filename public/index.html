@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>ARCA | Home battery faults</title>
+    <link rel="stylesheet" href="site.css" />
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <span class="brand">ARCA</span>
+        <nav class="links">
+          <button class="txt" data-reset>Start over</button><a href="#how">How it decides</a
+          ><a href="https://github.com/carlosdrojas/base-hackathon">Source</a>
+        </nav>
+        <div class="seg" role="group" aria-label="View as">
+          <button data-r="ops">Operations</button><button data-r="tech">Technician<span id="vb"></span></button>
+        </div>
+      </header>
+      <main>
+        <h1>A home battery reports a fault. Does it really need to come back?</h1>
+        <p id="lede" class="lede"></p>
+        <section class="fleet" aria-label="Battery faults">
+          <div class="cells" id="cells" role="toolbar" aria-label="Choose a battery with the arrow keys"></div>
+          <div class="tally" id="tally"></div>
+        </section>
+        <section class="work" id="work" aria-label="Cases">
+          <div class="list"><div class="scroll" id="list"></div></div>
+          <div class="case" id="case" tabindex="-1"></div>
+        </section>
+        <section id="patterns" aria-label="Patterns"></section>
+        <section class="how" id="how">
+          <div>
+            <h2>Rules it can't break</h2>
+            <dl>
+              <div>
+                <dt>Nothing remote while a battery is overheating</dt>
+                <dd>No restarts and no updates. Someone goes to look at it.</dd>
+              </div>
+              <div>
+                <dt>Only approved firmware</dt>
+                <dd>An update has to be on the signed list, and an engineer has to approve it.</dd>
+              </div>
+              <div>
+                <dt>No battery comes back unchecked</dt>
+                <dd>A technician has to confirm the failure on site first.</dd>
+              </div>
+              <div>
+                <dt>Two people approve every return</dt>
+                <dd>One from operations and one from engineering.</dd>
+              </div>
+            </dl>
+          </div>
+          <div id="results"></div>
+        </section>
+      </main>
+      <footer>
+        Carlos Rojas built the response engine and this site. Maria Cruz built the original login, fleet, case and
+        technician pages. Megan Zhong built the telemetry pack, detectors and triage. Base Power × AITX hackathon.
+        Not a Base product.
+      </footer>
+    </div>
+    <div class="vh" aria-live="polite" id="say"></div>
+    <dialog id="dialog" aria-labelledby="prompt"></dialog>
+    <script defer src="app.js"></script>
+  </body>
+</html>
