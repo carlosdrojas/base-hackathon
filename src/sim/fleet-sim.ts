@@ -188,6 +188,13 @@ export class FleetSim implements FleetGateway {
     return result;
   }
 
+  addUnit(unit: UnitState): void {
+    if (this.data.units.some((u) => u.vin === unit.vin)) {
+      throw new Error(`FleetSim: duplicate vin ${unit.vin}`);
+    }
+    this.data.units.push(structuredClone(unit));
+  }
+
   reset(): void {
     this.data = structuredClone(this.seedData);
   }

@@ -192,23 +192,29 @@ export class DefaultResponseEngine implements ResponseEngine {
     });
   }
 
-  // The same policy check powers the lock explanations without creating fake attempts.
-  check(c: RcaCase, action: "reboot" | "hq_recovery" | "ota_to_allowlisted", user?: User): GateResult {
+  // The same policy check powers the live gate inspector without mutating case state.
+  check(
+    c: RcaCase,
+    action: import("./types.js").ActionType,
+    user?: User,
+    params?: Record<string, string>,
+  ): GateResult {
     const entry = CATALOG[action];
+    const active = c.gameplan?.steps.find((s) => s.action === action && s.state === "awaiting_approval");
     return gate(
       {
         action,
         level: entry.level,
         requires: entry.requires,
-        step_id: "",
-        state: "planned",
-        params: { target_fw: this.seed.fw_allowlist[0] },
+        step_id: active?.step_id ?? "",
+        state: active?.state ?? "planned",
+        params: params ?? (action === "ota_to_allowlisted" ? { target_fw: this.seed.fw_allowlist[0] } : {}),
         expected_effect: "",
         rationale: "",
-        approvals: [],
+        approvals: active?.approvals ?? [],
       },
       this.ctx(c),
-      [],
+      active?.approvals ?? [],
       user,
     );
   }

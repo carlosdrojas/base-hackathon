@@ -1,3 +1,5 @@
+import { packetCodes } from "../response/packet.js";
+export { packetCodes };
 // Loads the team's synthetic Base Core telemetry pack (data_input/) as a fleet for FleetSim.
 // MOCKED: simulated data shaped by the team, not Base production data. See data_input/DATA_DICTIONARY.md.
 //
@@ -168,19 +170,7 @@ function byVersionDesc(a: string, b: string): number {
   return 0;
 }
 
-/** Codes a device would report, from the packet's detector bits and fixture flags. */
-export function packetCodes(row: Row): string[] {
-  const codes = Object.keys(row)
-    .filter((k) => k.startsWith("evt_") && !["", "0", "0.0"].includes(row[k]))
-    .map((k) => `CORE ${k.slice(4).toUpperCase()}`);
-  if (Number(row.watchdog_resets) > 0) codes.push(`CORE WDT_RESET x${row.watchdog_resets}`);
-  if (Number(row.can_bus_off_count) > 0) codes.push("CORE CAN_BUS_OFF");
-  if (Number(row.can_dropped_frames) > 0) codes.push("CORE CAN_DROPS");
-  if (row.fw_on_signed_manifest === "N") codes.push("CORE FW_NOT_SIGNED");
-  if (row.checklist_complete === "N") codes.push("CORE COMMISSIONING_INCOMPLETE");
-  if (yes(row.gateway_offline)) codes.push("CORE GATEWAY_OFFLINE");
-  return codes.length ? codes : ["CORE FAULT_FLAG"];
-}
+
 
 export interface CorePack {
   seed: SimSeed;

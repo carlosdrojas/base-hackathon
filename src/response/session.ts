@@ -2,8 +2,18 @@ import { FleetSim } from "../sim/fleet-sim.js";
 import type { CorePack, Row } from "../sim/core-pack.js";
 import { DetectorHypothesisSource } from "./detector-hypothesis.js";
 import { DefaultResponseEngine } from "./engine.js";
+import { normalizePacketRow, packetCodes, simFaultForPacket } from "./packet.js";
 import { urgent } from "./problem.js";
-import { findings, reasons, type RcaCase, type VisitOutcome } from "./types.js";
+import {
+  findings,
+  reasons,
+  type ActionType,
+  type GateResult,
+  type RcaCase,
+  type Role,
+  type UnitState,
+  type VisitOutcome,
+} from "./types.js";
 import type { FleetSeed } from "./seed.js";
 
 export type Pack = { seed: FleetSeed; packets: [string, Row][]; events: [string, Row[]][] };
@@ -59,19 +69,26 @@ type Report =
   | { type: "fixed" }
   | { type: "changed"; finding: (typeof findings)[number]; note: string }
   | { type: "incomplete"; reason: (typeof reasons)[number]; note: string };
-export type Decision = Report | { type: "approve" | "resume" | "simulate" } | { type: "hold"; reason: string };
-type Entry = { id: string; step: string; decision: Decision; at: number };
-const version = 1;
+export type Decision =
+  | Report
+  | { type: "approve" | "resume" | "simulate"; role?: "ops" | "engineer" }
+  | { type: "hold"; reason: string; role?: "ops" | "engineer" };
+type Entry =
+  | { kind?: "decision"; id: string; step: string; decision: Decision; at: number }
+  | { kind: "ingest"; row: Row; site: string; at: number };
+const version = 2;
 const check = (value: unknown) => {
   if (!value) throw new Error("Invalid or outdated case decision.");
 };
 const short = (v: string) => typeof v === "string" && v.length <= 500;
 
-// Persist decisions only. Replay through the same engine and gate on a pristine
-// fleet so a damaged save cannot inject roles, answers or completed visits.
+// Persist decisions and operator-ingested fault packets only. Replay through the same engine
+// and policy gate on a pristine fleet so a damaged save cannot inject roles or bypassed approvals.
 export class Session {
   readonly packets: Map<string, Row>;
   readonly engine: DefaultResponseEngine;
+  private readonly sim: FleetSim;
+  private readonly customVins = new Set<string>();
   private entries: Entry[] = [];
   private time = Date.now();
   private started = this.time;
@@ -80,11 +97,11 @@ export class Session {
   private constructor(readonly pack: Pack) {
     this.packets = new Map(pack.packets);
     const clock = () => new Date(this.time);
-    const sim = new FleetSim({ seed: pack.seed, now: clock });
+    this.sim = new FleetSim({ seed: pack.seed, now: clock });
     const dx = new DetectorHypothesisSource(this.packets, new Map(pack.events), {
       signedForAllRevs: pack.seed.fw_allowlist,
     });
-    this.engine = new DefaultResponseEngine(sim, dx, { seed: pack.seed, clock, fleetSource: "core" });
+    this.engine = new DefaultResponseEngine(this.sim, dx, { seed: pack.seed, clock, fleetSource: "core" });
   }
 
   static async open(pack: Pack, raw?: string | null): Promise<Session> {
@@ -99,8 +116,14 @@ export class Session {
       await session.engine.tick();
       for (const c of session.cases) await session.closeVerified(c);
       for (const e of saved?.entries ?? []) {
-        const c = session.cases.find((c) => c.case_id === e.id)!;
-        check(c && current(c)?.step_id === e.step && Number.isSafeInteger(e.at));
+        check(Number.isSafeInteger(e.at));
+        if (e.kind === "ingest") {
+          check(e.row && typeof e.row === "object" && typeof e.site === "string" && short(e.site));
+          await session.ingestPacket(e.row, e.site, e.at);
+          continue;
+        }
+        const c = session.cases.find((x) => x.case_id === e.id)!;
+        check(c && current(c)?.step_id === e.step);
         await session.act(c, e.decision, e.at);
       }
       return session;
@@ -124,6 +147,14 @@ export class Session {
     return this.pack.seed.users.find((u) => u.role === role)!;
   }
 
+  userByRole(role: Role) {
+    return this.pack.seed.users.find((u) => u.role === role)!;
+  }
+
+  isCustom(vin: string) {
+    return this.customVins.has(vin);
+  }
+
   approver(c: RcaCase) {
     const s = current(c)!;
     return this.user(
@@ -131,14 +162,92 @@ export class Session {
     );
   }
 
-  async approveGroup(members: RcaCase[]) {
+  checkGate(c: RcaCase, action: ActionType, role?: Role, params?: Record<string, string>): GateResult {
+    return this.engine.check(c, action, role ? this.userByRole(role) : undefined, params);
+  }
+
+  /** Ingest a new operator-provided telemetry packet, diagnose with Task 1 detectors, and open a case. */
+  async ingestPacket(input: Partial<Row>, site = "Austin, TX (garage)", at = Date.now()): Promise<RcaCase> {
+    this.time = at;
+    const allowlist = this.pack.seed.fw_allowlist;
+    let seq = this.sim.list().length + 1;
+    let defaultVin = `BP-LIVE-${String(seq).padStart(4, "0")}`;
+    while (this.packets.has(defaultVin)) {
+      seq++;
+      defaultVin = `BP-LIVE-${String(seq).padStart(4, "0")}`;
+    }
+    const row = normalizePacketRow(input, allowlist, defaultVin);
+    if (this.packets.has(row.vin)) {
+      row.vin = `${row.vin}-${seq}`;
+    }
+    const cleanSite = (site.trim() || "Austin, TX (garage)").slice(0, 120);
+    const fault = simFaultForPacket(row, allowlist);
+    const unit: UnitState = {
+      vin: row.vin,
+      asset_id: row.vin,
+      site: cleanSite,
+      lat: 30.2672,
+      lng: -97.7431,
+      hw_rev: row.hw_rev || "G3",
+      sku: "BASE-CORE-39.2",
+      fw_version: row.fw_version || allowlist[0],
+      install_date: new Date(at).toISOString().slice(0, 10),
+      crew_id: "CREW-LIVE",
+      fault,
+      fault_time: row.ts_utc,
+      online: row.gateway_offline !== "Y",
+      uptime_s: 3600 * 12,
+      last_boot_reason: row.boot_reason === "WDT" ? "WDT" : "power_on",
+      action_history: [],
+      fault_codes: packetCodes(row),
+      // No answer_key: custom ingested units are live operational intakes, not benchmark keys.
+    };
+    this.sim.addUnit(unit);
+    this.packets.set(row.vin, row);
+    this.customVins.add(row.vin);
+    const opened = await this.engine.ingestFaults();
+    await this.engine.tick();
+    const created = opened.find((c) => c.vin === row.vin);
+    if (!created) throw new Error(`Failed to open case for ${row.vin}`);
+    await this.closeVerified(created);
+    this.cases = this.engine.getState().cases;
+    this.entries.push({ kind: "ingest", row, site: cleanSite, at });
+    return created;
+  }
+
+  /** Attempt approval as an explicit role so policy-gate denials are enforced and logged on the timeline. */
+  async tryApproveAs(c: RcaCase, role: "ops" | "engineer", at = Date.now()): Promise<GateResult> {
+    this.time = at;
+    const s = current(c);
+    if (!this.cases.includes(c) || !s || resolved(c)) {
+      return { kind: "deny", reason: "No active step awaiting approval." };
+    }
+    if (c.hold) return { kind: "deny", reason: "Case is held for engineering." };
+    const id = c.case_id;
+    const step = s.step_id;
+    const result = await this.engine.approve(id, step, this.user(role), false);
+    if (result.kind === "deny") return result;
+    const pickup = this.visit(c);
+    if (pickup?.kind === "hq_recovery") {
+      await this.engine.completeVisit(pickup.visit_id, pickup.assignee, {
+        completed: true,
+        photos_attached: true,
+        simulated: true,
+      });
+    }
+    await this.closeVerified(c);
+    this.entries.push({ kind: "decision", id, step, decision: { type: "approve", role }, at });
+    return result;
+  }
+
+  async approveGroup(members: RcaCase[], role?: "ops" | "engineer") {
     const first = members[0];
     check(
       members.length > 1 &&
         new Set(members).size === members.length &&
         members.every((c) => this.cases.includes(c) && batchable(c) && groupKey(c) === groupKey(first)),
     );
-    for (const c of members) await this.act(c, { type: "approve" });
+    for (const c of members) await this.act(c, { type: "approve", role });
   }
 
   private visit(c: RcaCase) {
@@ -154,13 +263,17 @@ export class Session {
     const simulated = decision.type === "simulate";
     if (c.hold) {
       check(simulated || decision.type === "resume");
-      await this.engine.resume(id, this.user("engineer"));
+      const actor = decision.type === "resume" && decision.role ? this.user(decision.role) : this.user("engineer");
+      await this.engine.resume(id, actor);
     } else if (decision.type === "hold") {
       check(short(decision.reason));
-      await this.engine.reject(id, step, this.approver(c), decision.reason.trim());
+      const actor = decision.role ? this.user(decision.role) : this.approver(c);
+      await this.engine.reject(id, step, actor, decision.reason.trim());
     } else if (s.state === "awaiting_approval") {
       check(simulated || decision.type === "approve");
-      const result = await this.engine.approve(id, step, this.approver(c), simulated);
+      const actor =
+        decision.type === "approve" && decision.role ? this.user(decision.role) : this.approver(c);
+      const result = await this.engine.approve(id, step, actor, simulated);
       if (result.kind === "deny") throw new Error(result.reason);
       // Transport is simulated immediately after both signatures.
       const pickup = this.visit(c);
@@ -196,7 +309,7 @@ export class Session {
       await this.engine.completeVisit(v.visit_id, v.assignee, outcome);
     }
     await this.closeVerified(c);
-    this.entries.push({ id, step, decision, at });
+    this.entries.push({ kind: "decision", id, step, decision, at });
   }
 
   async runAll(progress?: (c: RcaCase) => Promise<void>) {

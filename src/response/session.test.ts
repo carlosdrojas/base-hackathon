@@ -1,3 +1,4 @@
+import { parsePacketInput, previewPacket } from "./packet.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadCorePack } from "../sim/core-pack.js";
@@ -135,4 +136,85 @@ test("bulk checks stay read-only and reject unrelated cases", async () => {
   await s.approveGroup(group);
   assert.ok(group.every((c) => current(c)?.action === "dispatch_tech"));
   assert.ok(group.every((c) => s.engine.check(c, "reboot").kind === "deny"));
+});
+
+test("live packet ingestion diagnoses with Task 1 detectors, persists on reload, and skips benchmark grading", async () => {
+  const s = await fresh();
+  const created = await s.ingestPacket(
+    {
+      vin: "BP-LIVE-9001",
+      fw_version: "core-inv-3.1.4-rc2",
+      t_ambient_c: "30",
+      t_intake_c: "31",
+      t_heatsink_c: "45",
+      t_igbt_a_c: "46",
+      t_igbt_b_c: "47",
+      t_igbt_c_c: "46",
+      fan_pwm_0: "40",
+      fan_rpm_0: "1900",
+      fan_current_0_a: "0.14",
+    },
+    "Houston, TX (garage)",
+  );
+  assert.equal(created.vin, "BP-LIVE-9001");
+  assert.equal(s.isCustom(created.vin), true);
+  assert.equal(created.hypothesis?.root_cause, "fw_version_mismatch");
+  assert.equal(current(created)?.action, "ota_to_allowlisted");
+
+  // Ops attempting engineer-only OTA is denied by the real policy gate and logged.
+  const denied = await s.tryApproveAs(created, "ops");
+  assert.equal(denied.kind, "deny");
+  assert.ok(created.timeline.some((e) => e.kind === "gate_denied"));
+
+  // Engineering approving succeeds and verifies clear.
+  const ok = await s.tryApproveAs(created, "engineer");
+  assert.equal(ok.kind, "allow");
+  assert.equal(ending(created), "remote");
+
+  // Reloading from save() replays the custom intake + approval cleanly.
+  const restored = await Session.open(pack, s.save());
+  const rc = restored.cases.find((x) => x.vin === "BP-LIVE-9001")!;
+  assert.ok(rc);
+  assert.equal(restored.isCustom(rc.vin), true);
+  assert.equal(ending(rc), "remote");
+  // Benchmark scorecard remains anchored strictly to the 47 synthetic pack cases.
+  assert.equal(restored.engine.getState().scorecard!.graded + restored.engine.getState().scorecard!.pending, 47);
+});
+
+test("packet parser handles JSON, 2-line CSV, and key=value inputs, and live preview blocks thermal remote fixes", () => {
+  const fromJson = parsePacketInput('{"vin":"BP-JSON-1","site":"Austin, TX (garage)","t_heatsink_c":"91","overtemp_signature":"Y"}');
+  assert.equal(fromJson.row.vin, "BP-JSON-1");
+  assert.equal(fromJson.site, "Austin, TX (garage)");
+
+  const fromCsv = parsePacketInput("vin,site,t_heatsink_c,overtemp_signature\nBP-CSV-2,Katy TX,88,Y");
+  assert.equal(fromCsv.row.vin, "BP-CSV-2");
+  assert.equal(fromCsv.row.t_heatsink_c, "88");
+
+  const fromKv = parsePacketInput("vin=BP-KV-3\nwatchdog_resets=4\n");
+  assert.equal(fromKv.row.watchdog_resets, "4");
+
+  const thermalPrev = previewPacket(fromJson.row, pack.seed.fw_allowlist);
+  assert.equal(thermalPrev.remoteAllowed, false);
+
+  const wdtPrev = previewPacket(fromKv.row, pack.seed.fw_allowlist);
+  assert.equal(wdtPrev.remoteAllowed, true);
+  assert.equal(wdtPrev.rootCause, "fw_soft_fault_reboot_candidate");
+});
+
+test("explicit role check blocks unsigned OTA and double-signing returns", async () => {
+  const s = await fresh();
+  const fwCase = find(s, "firmware");
+  const unsignedCheck = s.checkGate(fwCase, "ota_to_allowlisted", "engineer", { target_fw: "core-inv-9.9.9-dev" });
+  assert.equal(unsignedCheck.kind, "deny");
+
+  const hot = find(s, "hotModule");
+  await s.tryApproveAs(hot, "ops");
+  await s.act(hot, { type: "changed", finding: "hardware", note: "Phase A IGBT shorted" });
+  const firstSign = await s.tryApproveAs(hot, "ops");
+  assert.equal(firstSign.kind, "needs_approval");
+  const dupSign = await s.tryApproveAs(hot, "ops");
+  assert.equal(dupSign.kind, "deny");
+  const secondSign = await s.tryApproveAs(hot, "engineer");
+  assert.equal(secondSign.kind, "allow");
+  assert.equal(ending(hot), "back");
 });

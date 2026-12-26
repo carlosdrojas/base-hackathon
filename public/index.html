@@ -3,65 +3,64 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>ARCA | Home battery faults</title>
+    <title>ARCA · Fleet Fault Operations</title>
     <link rel="stylesheet" href="site.css" />
     <link rel="icon" href="data:," />
   </head>
   <body>
-    <div class="page">
-      <header>
-        <span class="brand">ARCA</span>
-        <nav class="links">
-          <button class="txt" data-reset>Start over</button><a href="#how">How it decides</a
-          ><a href="https://github.com/carlosdrojas/base-hackathon">Source</a>
+    <div class="shell-app">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="brand">ARCA</span>
+          <span class="brand-sub">Fleet Fault Ops</span>
+          <span class="sim-tag" title="Synthetic Base Core telemetry pack running in-browser — not Base production data">SIMULATED</span>
+        </div>
+
+        <nav class="nav-tabs" aria-label="Workspace views">
+          <button data-view="triage" aria-current="page">Triage <span class="cnt" id="cnt-triage"></span></button>
+          <button data-view="dispatch">Field Dispatch <span class="cnt" id="cnt-dispatch"></span></button>
+          <button data-view="patterns">Patterns &amp; Reports <span class="cnt" id="cnt-patterns"></span></button>
         </nav>
-        <div class="seg" role="group" aria-label="View as">
-          <button data-r="ops">Operations</button><button data-r="tech">Technician<span id="vb"></span></button>
+
+        <div class="topbar-right">
+          <button class="btn btn-sm" data-open-intake>+ Ingest Fault</button>
+          <div class="seg" role="group" aria-label="Active operator role">
+            <button data-role="ops" title="M. Alvarez — Operations">Ops</button>
+            <button data-role="engineer" title="J. Park — Engineering">Eng</button>
+            <button data-role="tech" title="Field Service Technician">Tech</button>
+          </div>
+          <div class="util-links">
+            <button class="util-btn" data-export-csv title="Download fleet status CSV">CSV</button>
+            <button class="util-btn" data-open-validation title="Synthetic pack benchmark & replay">Validation</button>
+            <a class="util-btn" href="https://github.com/carlosdrojas/base-hackathon" target="_blank" rel="noreferrer">GitHub</a>
+          </div>
         </div>
       </header>
-      <main>
-        <h1>A home battery reports a fault. Does it really need to come back?</h1>
-        <p id="lede" class="lede"></p>
-        <section class="fleet" aria-label="Battery faults">
-          <div class="cells" id="cells" role="toolbar" aria-label="Choose a battery with the arrow keys"></div>
-          <div class="tally" id="tally"></div>
-        </section>
-        <section class="work" id="work" aria-label="Cases">
-          <div class="list"><div class="scroll" id="list"></div></div>
+
+      <section class="kpi-bar" aria-label="Fleet status summary">
+        <div class="kpis" id="kpis"></div>
+        <div class="fleet-mini" id="cells" role="toolbar" aria-label="Fleet unit status strip"></div>
+      </section>
+
+      <main class="main-area" id="main-area">
+        <div id="dispatch-header"></div>
+        <section class="work" id="work" aria-label="Incident workbench">
+          <aside class="list">
+            <div class="list-controls" id="list-controls"></div>
+            <div class="scroll" id="list"></div>
+          </aside>
           <div class="case" id="case" tabindex="-1"></div>
         </section>
-        <section id="patterns" aria-label="Patterns"></section>
-        <section class="how" id="how">
-          <div>
-            <h2>Rules it can't break</h2>
-            <dl>
-              <div>
-                <dt>Nothing remote while a battery is overheating</dt>
-                <dd>No restarts and no updates. Someone goes to look at it.</dd>
-              </div>
-              <div>
-                <dt>Only approved firmware</dt>
-                <dd>An update has to be on the signed list, and an engineer has to approve it.</dd>
-              </div>
-              <div>
-                <dt>No battery comes back unchecked</dt>
-                <dd>A technician has to confirm the failure on site first.</dd>
-              </div>
-              <div>
-                <dt>Two people approve every return</dt>
-                <dd>One from operations and one from engineering.</dd>
-              </div>
-            </dl>
-          </div>
-          <div id="results"></div>
-        </section>
+        <section id="patterns-view" hidden aria-label="Fleet patterns and engineering reports"></section>
       </main>
-      <footer>
-        Carlos Rojas built the response engine and this site. Maria Cruz built the original login, fleet, case and
-        technician pages. Megan Zhong built the telemetry pack, detectors and triage. Base Power × AITX hackathon.
-        Not a Base product.
+
+      <footer class="app-foot">
+        <span>ARCA Fleet Response Engine · Synthetic telemetry pack · Not a Base product</span>
+        <span>Carlos Rojas (response engine &amp; console) · Maria Cruz (original dashboard) · Megan Zhong (pack &amp; detectors)</span>
       </footer>
     </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
     <div class="vh" aria-live="polite" id="say"></div>
     <dialog id="dialog" aria-labelledby="prompt"></dialog>
     <script defer src="app.js"></script>

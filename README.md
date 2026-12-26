@@ -1,37 +1,40 @@
-# ARCA
+# ARCA — Fleet Fault Operations Console
 
-A home battery reports a fault. Does it really need to come back?
+Operational triage, field dispatch, and deterministic policy-gate workbench for residential battery fleets.
 
-A battery with a missing fan and a battery with a failing power module can both run hot. The first may only need a fan fitted at home. Bringing the whole battery back for that repair would be an expensive mistake.
+When a home battery reports a fault, bringing the whole unit back unnecessarily is expensive — and sending a remote reboot or unsigned firmware update to an overheating unit is unsafe. ARCA ingests unit telemetry packets, runs deterministic fault detectors, enforces role- and safety-gated approvals, coordinates field technician parts manifests, and tracks systemic firmware clusters. Every battery, reading, person and action in the default seed pack is simulated. **Not a Base product.**
 
-ARCA shows the readings, proposes the next safe step and checks whether the fault cleared. You can work as operations or as the technician. Every battery, reading, person and action is simulated. **Not a Base product.**
-
-![ARCA showing a heat alarm in Katy, the empty fan bay and a proposed visit for six homes with the same problem](docs/demo/arca.png)
+![ARCA Fleet Fault Operations Console showing the triage queue, engineering telemetry table, hardware schematic, role-gated approval console, and live policy gate matrix](docs/demo/arca.png)
 
 ## Try it
 
-**[Open the live site](https://arca-battery.vercel.app)**. It needs no account, and each browser keeps its own progress.
+**[Open the live site](https://arca-battery.vercel.app)**. No account required; each browser saves its own session state locally.
 
-To run it yourself, use Node.js 22 or newer. The site needs no account, credentials or external services.
+To run locally, use Node.js 22 or newer (no credentials or external services needed):
 
 ```bash
 npm ci
 npm run dashboard
 ```
 
-Open [localhost:4173](http://localhost:4173). **Start over** clears your run.
+Open [localhost:4173](http://localhost:4173). Open **Validation** → **Reset Fleet to Seed** to start a fresh run.
 
-- Open **Overheating, no fans fitted**. Inspect one home or schedule visits for all six. Switch to **Technician** to see what to bring and what to check.
-- Try **Keeps restarting** for a remote fix. Open **One power module overheating** to see why a restart is blocked.
-- If a technician confirms a failure, select **Hardware has failed** and add a note. Operations and engineering must approve that return separately. Decline puts the case on hold until engineering resumes it.
-- **Work through all of them** simulates the remaining decisions and visits. If you have holds, ARCA asks before resuming them. Your earlier decisions still count.
+### Core operational workflows
+
+- **Triage & Incident Workbench:** Filter the queue by status (`Open`, `Urgent`, `Remote`, `Field`, `Return`, `Held`, `Resolved`), search by VIN / case ID / city / fault, and toggle **Group similar** to handle systemic clusters together or inspect individual units.
+- **Telemetry & Detector Trace:** Inspect raw sensor readings against deterministic limits (`OK` / `WARN` / `TRIP`) alongside the hardware schematic, active fault flags, and the tabbed **Detector Trace** showing root cause class and confidence.
+- **Live Fault Packet Intake (`+ Ingest Fault`):** Diagnose your own telemetry packet using the editable sensor form (with 5 fault presets) or paste raw JSON / 2-line CSV / `key=value` telemetry. ARCA previews the deterministic detector classification and policy-gate status in real time, then persists the live case into the active queue without distorting the synthetic benchmark scorecard.
+- **Interactive Policy Gate & Role Enforcement:** Switch active operator roles (`Ops` · M. Alvarez, `Eng` · J. Park, `Tech`) in the header. Attempt an L3 firmware OTA as Operations or double-sign a return with the same role to see the real `policy-gate.ts` engine block and log the denial. Use the **Live Policy Gate Matrix** (`Test` buttons) on any case to probe Remote Reboot, Signed OTA, Unsigned OTA, Read-Only Query, and HQ Return rules directly.
+- **Field Dispatch & Truck Load Manifest:** Switch to **Field Dispatch** to filter scheduled visits by technician, view the aggregated **Truck Load / Parts Manifest** across open work orders, verify repair checklists on site, or record confirmed hardware failures to trigger the mandatory 2-person (Ops + Eng) return authorization.
+- **Patterns & Engineering Reports:** View fleet-wide fault clusters, firmware allow-list compliance, and auto-filed `BugReport` Markdown drafts (triggered automatically when ≥3 non-failed units on the same firmware share a firmware-owned root cause), with one-click Copy and `.md` download.
+- **Exports & Validation:** Download RFC-4180 fleet status **CSV** from the header, export a field-ready **Work Order** Markdown brief from any case, or open **Validation** to inspect the synthetic pack benchmark scorecard and replay remaining pack cases.
 
 ## How it decides
 
-1. Compare the fault packet with safety limits, installation checks, firmware versions and communication history. Look for a fan drawing high current while barely turning, a power module much hotter than its neighbors, or cells heating unevenly.
-2. Choose a step from a fixed playbook. A heat warning, an unknown cause or low confidence blocks remote restarts and updates. An engineer must approve any update, and the version must be on the signed list.
-3. Check the battery again. A report of a successful fix cannot clear a fault on its own. If the fault persists, operations gets the case back.
-4. Require on-site confirmation before a return, even for a safety alarm. Each return needs two different people. In the simulation, one visitor can play both roles.
+1. Compare each fault packet against safety limits, installation checks, firmware allow-lists and communication history — detecting stalled fans (high current, low RPM), outlier power modules, uneven cell heating, CT polarity issues and gateway dropouts.
+2. Select the next action from a deterministic playbook. Safety alarms (`L0`), unknown causes or low confidence block all remote actuation (read-only queries only). Firmware OTAs require Engineering approval (`L3`) and a signed allow-listed target.
+3. Verify outcomes against fresh telemetry. A field report alone cannot clear an incident if the fault persists; operations gets the case back automatically.
+4. Require confirmed on-site hardware failure and two distinct signers (Operations + Engineering) before authorizing any HQ return. Returns are never batched.
 
 The [engine guide](docs/field-rca/response-agent.md) explains the checks and the [data dictionary](data_input/DATA_DICTIONARY.md) describes the synthetic fleet.
 
@@ -45,7 +48,7 @@ The command prints the plan source, approval requirements and any policy denials
 
 ## Results and limits
 
-The pack contains 48 inventory units, including ten without faults, plus nine test cases. A fresh automatic run works through all 47 reported faults.
+The synthetic seed pack contains 48 inventory units, including ten without faults, plus nine test cases. A fresh automatic replay works through all 47 reported faults (custom ingested packets are excluded from the answer-key scorecard).
 
 | Outcome | Cases |
 |---|---:|
@@ -76,7 +79,7 @@ The separate [ERCOT MCP server](docs/ercot-mcp.md) runs with `npm start` after a
 
 The original project was built at the Base Power × AITX Talent Hackathon in Austin.
 
-- **Carlos Rojas** built the response engine, simulator, approvals, verification and scorecard. He rebuilt this fork as a single browser workspace and extended the hardware checks and technician workflow.
+- **Carlos Rojas** built the response engine, simulator, approvals, verification, scorecard and Fleet Fault Operations Console.
 - **Maria Cruz** built the original login, fleet, case and technician pages and dashboard server.
 - **Megan Zhong** built the telemetry pack, detectors and triage.
 
