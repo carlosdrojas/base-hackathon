@@ -18,6 +18,7 @@ Use Node 22 or newer.
 - `node dist/dashboard-server.js` serves the last build. The five retired paths redirect to the root, including the legacy health check at /login.
 - `npm test` compiles and runs Node tests. Remove stale generated files in dist before testing deleted or renamed suites.
 - `npm run report:faults` runs the browser workflow in Node and prints per-case and aggregate results.
+- `npm run plan:local -- RCA-0006` previews an initial plan in Node. With ANTHROPIC_API_KEY it makes one billable Claude request. Keep claude-planner.ts and plan-local.ts out of the browser. Use mocks for verification.
 - `npm start` runs the separate ERCOT MCP server over stdio after a build. See docs/ercot-mcp.md for credentials. Never print, log or commit .env values.
 
 ## Structure

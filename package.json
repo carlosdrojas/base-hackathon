@@ -13,7 +13,8 @@
     "dev": "tsc --watch",
     "dashboard": "npm run build && node dist/dashboard-server.js",
     "test": "tsc && node --test \"dist/**/*.test.js\"",
-    "report:faults": "tsc && node dist/field-rca/detectors/report-faulted.js"
+    "report:faults": "tsc && node dist/field-rca/detectors/report-faulted.js",
+    "plan:local": "tsc && node dist/response/plan-local.js"
   },
   "keywords": [
     "base",

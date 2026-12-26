@@ -8,7 +8,7 @@ import { CATALOG } from "./catalog.js";
 import { CaseStore } from "./case-store.js";
 import { findBugGroups, templateReport } from "./bug-report.js";
 import { gate, isSafetyCase, type GateContext } from "./policy-gate.js";
-import { Planner, type PlanResult } from "./planner.js";
+import { Planner, type PlanResult, type ResponsePlanner } from "./planner.js";
 import { isDeviceStep, runDeviceStep } from "./runner.js";
 import { scheduleVisit } from "./scheduler.js";
 import { computeScorecard } from "./scorecard.js";
@@ -35,6 +35,7 @@ export interface EngineOptions {
   /** Which fleet this engine runs on; echoed in state for the UI. */
   fleetSource?: FleetSource;
 
+  planner?: ResponsePlanner;
   seed: FleetSeed;
   clock?: () => Date;
 }
@@ -49,7 +50,7 @@ export class DefaultResponseEngine implements ResponseEngine {
   private readonly seed: FleetSeed;
   private readonly clock: () => Date;
   private readonly fleetSource?: FleetSource;
-  private readonly planner: Planner;
+  private readonly planner: ResponsePlanner;
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -61,7 +62,7 @@ export class DefaultResponseEngine implements ResponseEngine {
     this.clock = options.clock ?? (() => new Date());
     this.fleetSource = options.fleetSource;
     this.store = new CaseStore(this.clock);
-    this.planner = new Planner();
+    this.planner = options.planner ?? new Planner();
   }
 
   // -------------------------------------------------------------------------

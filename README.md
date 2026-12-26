@@ -35,6 +35,14 @@ Open [localhost:4173](http://localhost:4173). **Start over** clears your run.
 
 The [engine guide](docs/field-rca/response-agent.md) explains the checks and the [data dictionary](data_input/DATA_DICTIONARY.md) describes the synthetic fleet.
 
+## Try the Claude planner locally
+
+Run `npm run plan:local -- RCA-0006` to inspect a simulated case without approving any actions. Choose any case from RCA-0001 through RCA-0047. Without a key, the command shows the playbook.
+
+To ask Claude for an initial plan, set `ANTHROPIC_API_KEY` in your shell or untracked `.env` and run the same command. It sends one request to Anthropic with synthetic observations and a diagnosis for that case. API charges may apply. Override the default `claude-sonnet-4-6` with `ANTHROPIC_MODEL` if needed.
+
+The command prints the plan source, approval requirements and any policy denials. Invalid responses and request failures fall back to the playbook. The website and fleet report always use the playbook, even with a key configured.
+
 ## Results and limits
 
 The pack contains 48 inventory units, including ten without faults, plus nine test cases. A fresh automatic run works through all 47 reported faults.

@@ -206,7 +206,7 @@ export interface Gameplan {
   steps: PlannedStep[]; // ordered, cheapest / safest first
   alerts: Alert[];
   summary: string;
-  source: "playbook";
+  source: "playbook" | "claude";
   created_at: string;
 }
 
@@ -310,7 +310,7 @@ export interface ResponseState {
   bug_reports: BugReport[];
   users: User[];
   metrics: ResponseMetrics;
-  planner: "playbook"; // which planner is active
+  planner: Gameplan["source"]; // which planner is active
   fleet_source?: FleetSource;
   fw_allowlist?: string[]; // signed firmware for the active fleet (UI "stale" marker)
   scorecard?: Scorecard; // present when the fleet carries an answer key

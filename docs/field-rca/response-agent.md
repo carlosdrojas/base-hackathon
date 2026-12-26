@@ -30,3 +30,9 @@ A return requires a completed inspection that confirms failure and leaves the fa
 The browser saves a versioned decision history in local storage alongside the selected case, view and checklist progress. Reopening runs the decisions through a fresh engine with the recorded times. Invalid saves fall back to a fresh fleet. Start over replaces the saved run. Automatic processing records simulated approvals and technician reports and stops at resolution. The workspace asks before it resumes held cases.
 
 The scorecard compares outcomes only after resolution. It distinguishes no visit, on-site work and returns. The headline and table use the current run. Manual reports can change the result, including causing an unnecessary return. Run `npm run report:faults` to reproduce the automatic baseline documented in the README.
+
+## Optional local planning
+
+The Node command in `src/response/plan-local.ts` injects a Claude planner for one initial case. The browser, automatic report, other cases and re-plans keep the fixed playbook. The command stops after ingestion and never supplies approvals.
+
+Claude receives detector evidence, fault codes, firmware, connectivity, the remote restriction and the signed target. The tool schema limits each step to a catalog action, rationale and expected effect. Local validation requires a technician fallback and rejects duplicates and premature recovery. The shared engine supplies the signed target, derives permissions, applies the policy gate and records blocked steps. Only the normal inspection and approval workflow can authorize a return.

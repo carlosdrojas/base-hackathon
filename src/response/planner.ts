@@ -274,7 +274,12 @@ function withEscalationFallback(raw: RawPlan, input: PlannerInput): RawPlan {
   };
 }
 
-export class Planner {
+export interface ResponsePlanner {
+  readonly source: Gameplan["source"];
+  plan(input: PlannerInput): PlanResult | Promise<PlanResult>;
+}
+
+export class Planner implements ResponsePlanner {
   readonly source = "playbook";
   plan(input: PlannerInput): PlanResult {
     return postProcess(withEscalationFallback(playbook(input), input), input, this.source);
