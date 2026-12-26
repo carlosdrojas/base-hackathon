@@ -91,6 +91,9 @@ export interface DetectorEvidence {
   commissioning?: CommissioningEvidence;
   sense?: SenseEvidence;
   grid?: GridEvidence;
+  fans?: { drive: number | null; rpm: number | null; amps: number | null }[];
+  moduleTemps?: (number | null)[];
+  cellSpread?: number | null;
   safety?: SafetyEvidence;
   attempts?: PlaybookAttempts;
 }

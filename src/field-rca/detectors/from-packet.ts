@@ -94,6 +94,11 @@ export function evidenceFromPacketRow(row: Record<string, string>): DetectorEvid
       houseLoadKw: num(row.house_load_kw),
       islandingFailed: yn(row.islanding_failed) === true,
     },
+    fans: [0, 1].map(i => ({
+      drive: num(row[`fan_pwm_${i}`]), rpm: num(row[`fan_rpm_${i}`]), amps: num(row[`fan_current_${i}_a`]),
+    })),
+    moduleTemps: ["a", "b", "c"].map(k => num(row[`t_igbt_${k}_c`])),
+    cellSpread: num(row.t_cell_spread_c),
     safety: {
       overtemp: yn(row.overtemp_signature) === true,
       cellTempMaxC: num(row.t_cell_max_c),

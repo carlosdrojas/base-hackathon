@@ -75,7 +75,8 @@ export type {
   SafetyEvidence,
   SenseEvidence,
 } from "./detectors/evidence.js";
-export { DETECTOR_IDS, DETECTOR_VERSION, PLAYBOOK_IDS, hypothesisFromDecision, runDetectors } from "./detectors/run.js";
+export { PLAYBOOK_IDS } from "./playbooks.js";
+export { DETECTOR_IDS, DETECTOR_VERSION, hypothesisFromDecision, runDetectors } from "./detectors/run.js";
 export { loadPlaybooks, playbookById, playbookForClass } from "./playbooks.js";
 export type { Playbook } from "./playbooks.js";
 export type { DetectorDecision, DetectorFinding, DetectorId, DetectorRun, PlaybookId } from "./detectors/run.js";

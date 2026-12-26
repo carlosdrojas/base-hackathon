@@ -123,13 +123,13 @@ test("L1 actions need no approval; L2 needs ops or engineer", () => {
   assert.deepEqual(gate(reboot, ctx(sc), [at(ops)]), { kind: "allow" });
 });
 
-test("hq_recovery needs on-site confirmation or L0", () => {
+test("hq_recovery needs on-site confirmation even on L0", () => {
   const c = mkCase("true_hardware_defect");
   assert.match(denyReason(gate(mkStep("hq_recovery"), ctx(c), [], eng)), /confirmed on site/);
   // At plan time the prerequisite can still become true, so it isn't a denial.
   assert.equal(gate(mkStep("hq_recovery"), ctx(c, { phase: "plan" }), []).kind, "needs_approval");
   assert.equal(gate(mkStep("hq_recovery"), ctx(c, { onSiteConfirmed: true }), []).kind, "needs_approval");
-  assert.equal(gate(mkStep("hq_recovery"), ctx(mkCase("thermal_or_safety_event")), []).kind, "needs_approval");
+  assert.equal(gate(mkStep("hq_recovery"), ctx(mkCase("thermal_or_safety_event")), [at(ops), at(eng)]).kind, "deny");
 });
 
 test("hq_recovery needs two distinct users: one ops and one engineer", () => {

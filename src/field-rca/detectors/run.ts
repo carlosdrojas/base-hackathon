@@ -1,7 +1,6 @@
 /**
  * Deterministic detectors. Comparisons and signatures only.
- * true_hardware_defect is reached only when every explanation above it is absent
- * and both the reboot and reseat playbooks have already run with the fault still present.
+ * Direct measurements take precedence over the residual hardware rule.
  * Any L0 safety signature forces flag_l0_safety and blocks reboot and OTA.
  */
 
@@ -15,6 +14,7 @@ import type {
   RootCauseClass,
 } from "../contracts.js";
 import {
+  FAN_DRIVE_MIN_PCT, FAN_STALL_MAX_RPM, FAN_STALL_MIN_A, MODULE_OUTLIER_C, CELL_SPREAD_C,
   CAN_DROPPED_FRAMES_MIN,
   CAN_ERROR_FRAMES_MIN,
   CAN_LINK_FLAPS_MIN,
@@ -42,7 +42,7 @@ import type { PlaybookId } from "../playbooks.js";
 
 export const DETECTOR_VERSION = "1";
 
-export { PLAYBOOK_IDS } from "../playbooks.js";
+
 export type { PlaybookId } from "../playbooks.js";
 
 export const DETECTOR_IDS = [
@@ -61,9 +61,10 @@ export const DETECTOR_IDS = [
 ] as const;
 export type DetectorId = (typeof DETECTOR_IDS)[number];
 
-/** First match is the primary class. Hardware and NFF are applied only if this list is empty. */
+/** First match is the primary class. Residual hardware and NFF are applied only if this list is empty. */
 const CLASS_PRECEDENCE: readonly RootCauseClass[] = [
   "thermal_or_safety_event",
+  "true_hardware_defect",
   "grid_or_home_side_condition",
   "fw_version_mismatch",
   "can_link_unreliable",
@@ -105,6 +106,14 @@ export interface DetectorRun {
   findings: DetectorFinding[];
 }
 
+export function hardwareSignal(e: DetectorEvidence) {
+  if (e.cellSpread != null && e.cellSpread > CELL_SPREAD_C) return "unevenCells";
+  const temps = e.moduleTemps?.filter((t): t is number => t !== null).sort((a, b) => b - a);
+  if (temps?.length === 3 && temps[0] - temps[1] >= MODULE_OUTLIER_C) return "hotModule";
+  if (e.fans?.some(f => f.drive != null && f.drive >= FAN_DRIVE_MIN_PCT &&
+      f.rpm != null && f.rpm < FAN_STALL_MAX_RPM && f.amps != null && f.amps >= FAN_STALL_MIN_A)) return "stalledFan";
+}
+
 export function runDetectors(evidence: DetectorEvidence, manifest: FwManifest): DetectorRun {
   const events: FieldEvent[] = [];
   const findings: DetectorFinding[] = [];
@@ -139,6 +148,22 @@ export function runDetectors(evidence: DetectorEvidence, manifest: FwManifest): 
   const safety = l0Safety(evidence);
   events.push(...safety.events);
   if (safety.finding) findings.push(safety.finding);
+
+  const signal = hardwareSignal(evidence);
+  if (signal === "unevenCells" && !safety.finding) {
+    findings.push(finding({
+      detectorId: "l0_safety", rootCauseClass: "thermal_or_safety_event", maxLevel: "L0",
+      actionId: "flag_l0_safety", playbookId: "isolate_no_actuate", photosRequired: false,
+      summary: `Cell temperatures differ by ${evidence.cellSpread} C. Isolate and inspect the pack.`,
+    }));
+  } else if (signal === "hotModule" || signal === "stalledFan") {
+    findings.push(finding({
+      detectorId: "true_hardware", rootCauseClass: "true_hardware_defect", maxLevel: "L4",
+      actionId: "dispatch_technician", playbookId: "hq_recovery_after_field_playbook", photosRequired: true,
+      summary: signal === "hotModule" ? "One power module is much hotter than both peers." :
+        "Fan drawing high current with almost no rotation under drive. Check for a stall.",
+    }));
+  }
 
   const link = connectivity(evidence);
   events.push(...link.events);

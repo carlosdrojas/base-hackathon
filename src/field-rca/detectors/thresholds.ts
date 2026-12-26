@@ -28,3 +28,14 @@ export const GRID_VOLTAGE_MIN_V = 211;
 export const GRID_VOLTAGE_MAX_V = 264;
 export const GRID_HZ_MIN = 59.3;
 export const GRID_HZ_MAX = 60.5;
+
+// Synthetic pack, not equipment ratings. A powered, nearly stationary fan
+// drawing several times the nominal 0.1–0.2 A suggests a locked rotor.
+export const FAN_DRIVE_MIN_PCT = 30;
+export const FAN_STALL_MAX_RPM = 100;
+export const FAN_STALL_MIN_A = 0.8;
+// Compare the hottest module with the *next* hottest to reject common
+// heating. Allow ample margin over the roughly 1 C normal variation.
+export const MODULE_OUTLIER_C = 15;
+// Pack dictionary flags spreads above 8 C. Treat that as a safety concern.
+export const CELL_SPREAD_C = 8;

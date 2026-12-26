@@ -63,8 +63,8 @@ function staticDenial(step: PlannedStep, ctx: GateContext): string | null {
 
 /** Rules that deny now but can clear later (evaluated only at run / approval time). */
 function dynamicDenial(step: PlannedStep, ctx: GateContext): string | null {
-  if (step.action === "hq_recovery" && !isSafetyCase(ctx.rcaCase, ctx.status) && !ctx.onSiteConfirmed) {
-    return "HQ recovery needs a hardware problem confirmed on site first (or an L0 safety case). Bias: keep units in the field.";
+  if (step.action === "hq_recovery" && !ctx.onSiteConfirmed) {
+    return "HQ recovery needs a hardware problem confirmed on site first.";
   }
   return null;
 }
@@ -99,6 +99,7 @@ export function missingRoles(step: PlannedStep, approvals: Approvals): Role[] {
  * - with actingUser: may this user approve it, and does their approval complete the requirement?
  */
 export function gate(step: PlannedStep, ctx: GateContext, approvals: Approvals, actingUser?: User): GateResult {
+  if (step.requires !== CATALOG[step.action]?.requires) return { kind: "deny", reason: "Invalid approval requirement." };
   const denial = staticDenial(step, ctx) ?? (ctx.phase === "plan" ? null : dynamicDenial(step, ctx));
   if (denial) return { kind: "deny", reason: denial };
 

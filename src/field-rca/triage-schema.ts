@@ -5,7 +5,7 @@
 
 import { z } from "zod";
 import { ACTION_IDS, PERMISSION_LEVELS, ROOT_CAUSE_CLASSES } from "./contracts.js";
-import { PLAYBOOK_IDS } from "./detectors/run.js";
+import { PLAYBOOK_IDS } from "./playbooks.js";
 
 export const ALERT_IDS = ["tech", "ops", "engineer", "truck"] as const;
 
